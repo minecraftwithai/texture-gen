@@ -16,7 +16,7 @@ Arquitetura geral: [`../PLAN.md`](../PLAN.md).
 | [004](SPEC-004-downscale.md) | Downscale | 2 | 002, 003 | ✅ | Done |
 | [005](SPEC-005-procedural-generators.md) | Geradores procedurais (blocos) | 3 | 002 | parcial (stone, ore) | Todo |
 | [006](SPEC-006-item-shapes.md) | Formas de item | 3 | 002, 007 | — | Todo |
-| [007](SPEC-007-postprocess.md) | Pós-processamento | 2 | 002 | ✅ | Todo |
+| [007](SPEC-007-postprocess.md) | Pós-processamento | 2 | 002 | ✅ | Done |
 | [008](SPEC-008-validation.md) | Validação e métricas | 2 | 001, 002 | ✅ | Todo |
 | [009](SPEC-009-preview.md) | Prévias | 2 | 001 | ✅ | Todo |
 | [010](SPEC-010-minecraft-export.md) | Export Minecraft | 4 | 001 | — | Todo |

@@ -45,3 +45,7 @@ Um conjunto de regras plugáveis (**Specification pattern**) que produzem `Metri
 
 ## Testes
 Unit + propriedade.
+
+## Notas
+- 2026-12-06 (SPEC-007): o CA3 da SPEC-007 (`make_seamless`) usa uma métrica de tiling provisória definida nos
+  testes dela. Ao implementar o `tiling_score`, troque a métrica provisória pela oficial e revalide aquele CA3.
