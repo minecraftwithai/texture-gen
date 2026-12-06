@@ -1,4 +1,4 @@
-"""Small synthetic RGBA images for the preprocessing and I/O tests."""
+"""Small synthetic RGBA images for the preprocessing, I/O and downscale tests."""
 
 import numpy as np
 
@@ -45,4 +45,70 @@ def object_on_canvas(
     """Transparent canvas with an opaque red rectangle of ``width`` by ``height``."""
     img = np.zeros((canvas, canvas, 4), dtype=np.uint8)
     img[top : top + height, left : left + width] = (*RED, 255)
+    return img
+
+
+# --------------------------------------------------------------------------- synthetic sword
+
+type Point = tuple[float, float]
+
+OUTLINE = (38, 34, 48)
+STEEL = (168, 176, 190)
+STEEL_LIGHT = (226, 230, 238)
+GOLD = (204, 152, 52)
+LEATHER = (112, 70, 40)
+
+
+def _segment_distance(yy: np.ndarray, xx: np.ndarray, p0: Point, p1: Point) -> np.ndarray:
+    (y0, x0), (y1, x1) = p0, p1
+    dy, dx = y1 - y0, x1 - x0
+    length2 = dy * dy + dx * dx
+    if length2 == 0:  # a point
+        return np.hypot(yy - y0, xx - x0)
+    t = np.clip(((yy - y0) * dy + (xx - x0) * dx) / length2, 0.0, 1.0)
+    return np.hypot(yy - (y0 + t * dy), xx - (x0 + t * dx))
+
+
+def _paint(img: RGBAImage, dist: np.ndarray, radius: float, rgb: tuple[int, int, int]) -> None:
+    """Paint a shape with an antialiased (1 px) edge: color where covered, alpha = max coverage."""
+    coverage = np.clip(radius - dist + 0.5, 0.0, 1.0)
+    img[coverage > 0, :3] = rgb
+    img[..., 3] = np.maximum(img[..., 3], np.rint(coverage * 255).astype(np.uint8))
+
+
+def synthetic_sword(size: int = 1024) -> RGBAImage:
+    """A sword drawn like an AI reference: diagonal blade, guard, grip, pommel, dark outline.
+
+    Tip at the top right, pommel at the bottom left, antialiased edges on a transparent canvas.
+    """
+    s = size / 1024.0
+    yy, xx = np.mgrid[0:size, 0:size].astype(np.float64)
+    img = np.zeros((size, size, 4), dtype=np.uint8)
+
+    def seg(p0: Point, p1: Point) -> np.ndarray:
+        return _segment_distance(yy, xx, (p0[0] * s, p0[1] * s), (p1[0] * s, p1[1] * s))
+
+    grip = seg((690, 334), (850, 174))
+    _paint(img, grip, 34 * s, OUTLINE)
+    _paint(img, grip, 20 * s, LEATHER)
+    pommel = seg((890, 134), (890, 134))
+    _paint(img, pommel, 46 * s, OUTLINE)
+    _paint(img, pommel, 30 * s, GOLD)
+    blade = seg((110, 914), (640, 384))
+    _paint(img, blade, 60 * s, OUTLINE)
+    _paint(img, blade, 44 * s, STEEL)
+    _paint(img, seg((96, 900), (626, 370)), 14 * s, STEEL_LIGHT)
+    guard = seg((560, 264), (760, 464))
+    _paint(img, guard, 40 * s, OUTLINE)
+    _paint(img, guard, 26 * s, GOLD)
+    img[img[..., 3] == 0, :3] = 0
+    return img
+
+
+def diagonal_line(size: int = 1024, width: float = 64.0, offset: float = 0.0) -> RGBAImage:
+    """Opaque band of perpendicular ``width`` along the main diagonal, shifted by ``offset`` px."""
+    yy, xx = np.mgrid[0:size, 0:size]
+    inside = np.abs(yy - xx - offset) / np.sqrt(2.0) <= width / 2.0
+    img = np.zeros((size, size, 4), dtype=np.uint8)
+    img[inside] = (*OUTLINE, 255)
     return img
