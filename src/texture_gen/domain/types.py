@@ -1,0 +1,50 @@
+"""Type aliases and enums shared by every layer."""
+
+from enum import StrEnum
+
+import numpy as np
+from numpy.typing import NDArray
+
+type RGBAImage = NDArray[np.uint8]
+"""An RGBA image: ``uint8`` array with shape ``(H, W, 4)``."""
+
+
+class TextureKind(StrEnum):
+    """What the texture is for: an inventory item or a block face."""
+
+    ITEM = "item"
+    BLOCK = "block"
+
+
+class Mode(StrEnum):
+    """How the texture is made: from a description (procedural) or from a reference image."""
+
+    DESCRIBE = "describe"
+    REFERENCE = "reference"
+
+
+class Face(StrEnum):
+    """Block face. ``all`` applies to every face that has no specific entry."""
+
+    ALL = "all"
+    TOP = "top"
+    BOTTOM = "bottom"
+    SIDE = "side"
+    FRONT = "front"
+    BACK = "back"
+
+
+class LightDirection(StrEnum):
+    """Where the light comes from when shading (Minecraft convention: top_left)."""
+
+    TOP_LEFT = "top_left"
+    TOP = "top"
+    LEFT = "left"
+
+
+class Severity(StrEnum):
+    """Severity of a validation issue. Only ``error`` makes a report fail."""
+
+    INFO = "info"
+    WARNING = "warning"
+    ERROR = "error"

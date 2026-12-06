@@ -1,0 +1,117 @@
+"""Color value objects and palette/ramp specs.
+
+Only parsing, validation and formatting live here; color math is in ``core.color`` (SPEC-002).
+"""
+
+import re
+from typing import Self
+
+from pydantic import ConfigDict, Field, RootModel, field_validator
+
+from texture_gen.domain.base import DomainModel
+
+SNAKE_CASE = r"^[a-z0-9_]+$"
+_HEX_RE = re.compile(r"^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
+_OPAQUE_SUFFIX = "ff"
+_CHANNEL_MAX = 255
+
+
+class Color(RootModel[str]):
+    """sRGB color as a hex string: '#RRGGBB' (opaque) or '#RRGGBBAA'.
+
+    Stored normalized: lowercase, without the alpha byte when fully opaque.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    root: str = Field(
+        description="Hex color '#RRGGBB' or '#RRGGBBAA'.",
+        json_schema_extra={"pattern": _HEX_RE.pattern, "examples": ["#3fd4c8", "#3fd4c880"]},
+    )
+
+    @field_validator("root")
+    @classmethod
+    def _normalize(cls, value: str) -> str:
+        if not _HEX_RE.fullmatch(value):
+            msg = (
+                f"invalid color {value!r}: use a hex color '#RRGGBB' or '#RRGGBBAA', e.g. '#3fd4c8'"
+            )
+            raise ValueError(msg)
+        value = value.lower()
+        if len(value) == len("#rrggbbaa") and value.endswith(_OPAQUE_SUFFIX):
+            value = value[: len("#rrggbb")]
+        return value
+
+    @classmethod
+    def from_rgba(cls, r: int, g: int, b: int, a: int = _CHANNEL_MAX) -> Self:
+        """Build a color from 8-bit channels.
+
+        Args:
+            r: Red, 0-255.
+            g: Green, 0-255.
+            b: Blue, 0-255.
+            a: Alpha, 0-255 (255 is opaque).
+
+        Returns:
+            The color.
+
+        Raises:
+            ValueError: If a channel is outside 0-255.
+        """
+        channels = (r, g, b, a)
+        if any(not 0 <= c <= _CHANNEL_MAX for c in channels):
+            msg = f"color channels must be in 0-255, got {channels}"
+            raise ValueError(msg)
+        return cls("#" + "".join(f"{c:02x}" for c in channels))
+
+    @property
+    def rgba(self) -> tuple[int, int, int, int]:
+        """The color as ``(r, g, b, a)`` 8-bit channels."""
+        digits = self.root[1:]
+        alpha = int(digits[6:8], 16) if len(digits) == len("rrggbbaa") else _CHANNEL_MAX
+        return int(digits[0:2], 16), int(digits[2:4], 16), int(digits[4:6], 16), alpha
+
+    def to_hex(self) -> str:
+        """Return the normalized hex string ('#rrggbb', or '#rrggbbaa' if not opaque)."""
+        return self.root
+
+
+class RampSpec(DomainModel):
+    """A color ramp: shades of one base color, from dark to light."""
+
+    base: Color = Field(description="Middle tone of the ramp.")
+    steps: int = Field(default=4, ge=2, le=16, description="Number of shades, dark to light.")
+    hue_shift: float = Field(
+        default=0.08,
+        ge=0.0,
+        le=0.5,
+        description="Hue rotation at the ends: shadows cooler, highlights warmer. 0 disables it.",
+    )
+
+
+class PaletteSpec(DomainModel):
+    """Allowed colors: a preset, extra accent ramps and/or colors extracted from the reference."""
+
+    preset: str | None = Field(
+        default=None,
+        pattern=SNAKE_CASE,
+        description="Named palette preset, e.g. 'vanilla_stone'. List them with the palettes tool.",
+    )
+    accents: tuple[RampSpec, ...] = Field(
+        default=(), description="Extra ramps added to the palette, e.g. the ore color."
+    )
+    extract: bool = Field(
+        default=False, description="Extract colors from the reference image (mode='reference')."
+    )
+    max_colors: int | None = Field(
+        default=None,
+        ge=2,
+        le=64,
+        description="Maximum colors to extract. Null uses the default for the texture kind.",
+    )
+    ramp_hue_shift: float = Field(
+        default=0.08,
+        ge=0.0,
+        le=0.5,
+        description="Hue shift for ramps built from extracted colors (see RampSpec.hue_shift).",
+    )
