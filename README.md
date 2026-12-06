@@ -1,0 +1,239 @@
+# texture-gen
+
+Gerador de texturas no estilo **Minecraft (Java Edition)**, feito para ser operado pelo **Claude**.
+
+- **Modo descrição:** você descreve ("minério ciano em pedra") e o Claude escreve uma especificação, que geradores procedurais transformam em textura.
+- **Modo referência:** você gera uma imagem em outra IA e a ferramenta a converte numa textura 16×16 com paleta, contorno e luz no estilo do jogo.
+- **Ciclo de revisão:** toda geração produz uma folha de prévia (ampliada, repetida 3×3, cubo isométrico, slot de inventário) que o Claude analisa para ajustar o resultado.
+- **Pronto para o mod:** exporta PNG + modelos JSON + blockstate + `lang` na estrutura `assets/<modid>/`.
+
+> Status: em desenvolvimento. Veja o [PLAN.md](PLAN.md) e as [SPECs](specs/README.md).
+
+---
+
+## Requisitos
+
+| Ferramenta | Versão |
+|---|---|
+| WSL 2 + Ubuntu | no Windows (ver abaixo) |
+| [uv](https://docs.astral.sh/uv/) | mais recente |
+| Python | 3.15 (o uv instala automaticamente) |
+| Git | qualquer versão recente |
+| Claude Desktop e/ou Claude Code | para usar com o Claude |
+
+> **Windows: use o WSL.** O Smart App Control do Windows 11 bloqueia os launchers `.exe` do `.venv`, a DLL do
+> `cryptography` (usada pelo `mcp`) e o `mypy`. Por isso o projeto roda dentro do WSL 2 (Ubuntu). No macOS e no
+> Linux, siga os mesmos passos direto no terminal.
+
+## Instalação
+
+### 0. (Windows) Instalar o WSL com Ubuntu
+
+No PowerShell como administrador:
+
+```bash
+wsl --install -d Ubuntu
+```
+
+Reinicie, abra o **Ubuntu** pelo menu Iniciar e crie o usuário. Todos os comandos a seguir rodam no terminal do Ubuntu.
+
+### 1. Instalar o uv
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+```bash
+source ~/.local/bin/env
+```
+
+```bash
+uv --version
+```
+
+### 2. Clonar e instalar o projeto
+
+Clone **dentro do sistema de arquivos do Linux** (`~`), não em `/mnt/c/...`: o acesso aos discos do Windows pelo WSL é bem
+mais lento.
+
+```bash
+mkdir -p ~/projects && cd ~/projects
+```
+
+```bash
+git clone <url-do-repositorio> texture-gen
+```
+
+```bash
+cd texture-gen
+```
+
+```bash
+uv sync
+```
+
+O `uv sync` baixa o Python 3.15 (definido em `.python-version`), cria o `.venv` e instala as dependências travadas no `uv.lock`.
+
+Para desenvolvimento (testes, lint, docs):
+
+```bash
+uv sync --all-groups
+```
+
+```bash
+uv run pre-commit install
+```
+
+Dica: o VS Code abre a pasta do WSL com `code .` (extensão *WSL*), e o Explorer do Windows a acessa em
+`\\wsl.localhost\Ubuntu\home\<usuario>\projects\texture-gen`.
+
+### 3. Testar a instalação
+
+```bash
+uv run texgen --version
+```
+
+```bash
+uv run texgen generate examples/stone.json
+```
+
+A textura e a prévia ficam em `out/stone/`.
+
+### Extra opcional: remoção de fundo com IA
+
+```bash
+uv sync --extra bg
+```
+
+> O `rembg` depende do `onnxruntime`, que ainda não publica wheels para Python 3.15. Sem esse extra, a ferramenta usa um
+> removedor de fundo próprio, que funciona bem com imagens de **fundo liso**.
+
+---
+
+## Uso com o Claude
+
+### Claude Desktop (Chat), via MCP
+
+1. Abra o arquivo de configuração do Claude Desktop:
+   - Windows: `%APPDATA%\Claude\claude_desktop_config.json`
+   - macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`
+2. Adicione o servidor.
+
+   **Windows (projeto no WSL):** o Claude Desktop chama o `wsl.exe`, que roda o servidor dentro do Ubuntu via stdio.
+   Troque `<usuario>` pelo seu usuário do Ubuntu (`whoami`):
+
+```json
+{
+  "mcpServers": {
+    "texture-gen": {
+      "command": "wsl.exe",
+      "args": [
+        "-d", "Ubuntu",
+        "-e", "/usr/bin/env", "TEXGEN_WORKDIR=/home/<usuario>/texgen-out",
+        "/home/<usuario>/.local/bin/uv", "run",
+        "--directory", "/home/<usuario>/projects/texture-gen",
+        "texgen-mcp"
+      ]
+    }
+  }
+}
+```
+
+   - Os caminhos são absolutos porque o `wsl.exe -e` não carrega o `PATH` do shell (onde o `uv` foi instalado).
+   - Variáveis do bloco `env` do Claude Desktop não chegam ao Linux; por isso o `TEXGEN_WORKDIR` vai em `/usr/bin/env`.
+     Para gravar a saída no Windows, use um caminho `/mnt/c/...` (por exemplo, a pasta `resources` do mod).
+
+   **macOS / Linux:**
+
+```json
+{
+  "mcpServers": {
+    "texture-gen": {
+      "command": "uv",
+      "args": ["run", "--directory", "/caminho/para/texture-gen", "texgen-mcp"],
+      "env": {
+        "TEXGEN_WORKDIR": "/caminho/para/saida"
+      }
+    }
+  }
+}
+```
+
+3. Reinicie o Claude Desktop e peça, por exemplo:
+   > "Crie a textura de um minério de rubi em pedra, 16x16, para o meu mod `meumod`."
+
+### Claude Code, via skill
+
+Copie (ou crie um link de) a pasta `skill/` para a pasta de skills do Claude Code. Com o Claude Code rodando no WSL:
+
+```bash
+mkdir -p ~/.claude/skills && cp -r skill ~/.claude/skills/texture-gen
+```
+
+O Claude Code passa a usar a CLI `texgen` seguindo o fluxo descrito em `skill/SKILL.md`.
+Outra opção é registrar o mesmo MCP server no Claude Code.
+
+---
+
+## Uso pela CLI
+
+```bash
+uv run texgen generate minha_spec.json
+```
+
+```bash
+uv run texgen convert refs/espada.png --kind item --name ember_sword
+```
+
+```bash
+uv run texgen export out/ember_sword --modid meumod --root /mnt/c/caminho/do/mod/src/main/resources
+```
+
+```bash
+uv run texgen schema
+```
+
+Referência completa: `uv run texgen --help` ou a documentação.
+
+---
+
+## Desenvolvimento
+
+```bash
+uv run pytest
+```
+
+```bash
+uv run ruff check .
+```
+
+```bash
+uv run ruff format .
+```
+
+```bash
+uv run mypy src
+```
+
+```bash
+uv run mkdocs serve
+```
+
+- O desenvolvimento segue **SPECs**: veja [`specs/README.md`](specs/README.md) para a ordem e o status.
+- Regras para o Claude Code: [`CLAUDE.md`](CLAUDE.md).
+- Arquitetura: [`PLAN.md`](PLAN.md).
+
+## Estrutura
+
+```
+src/texture_gen/   código (domain, core, pipeline, application, infra, adapters)
+skill/             skill do Claude
+specs/             especificações de desenvolvimento
+tests/             testes (unit, integration, golden)
+docs/              documentação MkDocs
+examples/          specs e imagens de exemplo
+```
+
+## Licença
+
+A definir.

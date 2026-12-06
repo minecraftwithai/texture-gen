@@ -1,0 +1,78 @@
+# SPECs — texture-gen
+
+Cada SPEC é uma unidade entregável: escopo fechado, interface definida e critérios de aceite que viram testes.
+**A SPEC é a fonte da verdade**: se a implementação precisar divergir, atualize a SPEC primeiro.
+
+Arquitetura geral: [`../PLAN.md`](../PLAN.md).
+
+## Índice e status
+
+| SPEC | Título | Fase | Depende de | MVP | Status |
+|---|---|---|---|---|---|
+| [000](SPEC-000-bootstrap.md) | Bootstrap do projeto | 0 | — | ✅ | Done |
+| [001](SPEC-001-domain-models.md) | Modelos de domínio | 1 | 000 | ✅ | Todo |
+| [002](SPEC-002-color-palette.md) | Cor e paletas | 1 | 001 | ✅ | Todo |
+| [003](SPEC-003-image-io-preprocess.md) | I/O e pré-processamento | 1 | 001 | ✅ | Todo |
+| [004](SPEC-004-downscale.md) | Downscale | 2 | 002, 003 | ✅ | Todo |
+| [005](SPEC-005-procedural-generators.md) | Geradores procedurais (blocos) | 3 | 002 | parcial (stone, ore) | Todo |
+| [006](SPEC-006-item-shapes.md) | Formas de item | 3 | 002, 007 | — | Todo |
+| [007](SPEC-007-postprocess.md) | Pós-processamento | 2 | 002 | ✅ | Todo |
+| [008](SPEC-008-validation.md) | Validação e métricas | 2 | 001, 002 | ✅ | Todo |
+| [009](SPEC-009-preview.md) | Prévias | 2 | 001 | ✅ | Todo |
+| [010](SPEC-010-minecraft-export.md) | Export Minecraft | 4 | 001 | — | Todo |
+| [011](SPEC-011-pipeline-service.md) | Pipeline e TextureService | 4 | 003–009 | ✅ | Todo |
+| [012](SPEC-012-cli.md) | CLI `texgen` | 5 | 011 | — | Todo |
+| [013](SPEC-013-mcp-server.md) | MCP server | 5 | 011 | ✅ | Todo |
+| [014](SPEC-014-claude-skill.md) | Skill do Claude | 5 | 012 | — | Todo |
+| [015](SPEC-015-docs.md) | Documentação MkDocs | 6 | 000 | — | Todo |
+
+Status possíveis: `Todo` → `In progress` → `Review` → `Done` (ou `Blocked`, com motivo).
+
+## Ordem sugerida
+`000 → 001 → 002 → 003 → 004 → 007 → 008 → 009 → 005 (stone, ore) → 011 → 013` (**MVP**)
+`→ 010 → 012 → 006 → 005 (restante) → 014 → 015`
+
+## Template
+
+```markdown
+# SPEC-XXX — Título
+
+- **Status:** Todo
+- **Fase:** N
+- **Depende de:** SPEC-…
+- **Pacotes afetados:** `src/texture_gen/...`
+
+## Contexto
+Por que isto existe e que problema resolve.
+
+## Objetivo
+O que estará pronto ao final (1 a 3 frases).
+
+## Escopo
+- Inclui …
+
+## Fora de escopo
+- …
+
+## Interface
+Assinaturas públicas (Python), formatos de entrada e saída.
+
+## Regras e comportamento
+Detalhes de algoritmo, defaults, casos de borda e erros.
+
+## Critérios de aceite
+- [ ] CA1 …  (cada critério vira pelo menos um teste)
+
+## Testes
+Unit, propriedade, golden e integração esperados.
+
+## Notas
+Decisões, alternativas descartadas, links.
+```
+
+## Definição de pronto (vale para toda SPEC)
+- [ ] Critérios de aceite cobertos por testes que passam.
+- [ ] `uv run ruff check .`, `uv run ruff format --check .` e `uv run mypy src` limpos.
+- [ ] Docstrings nas APIs públicas novas.
+- [ ] Status atualizado nesta tabela e na SPEC.
+- [ ] Sem quebrar `tests/test_architecture.py`.

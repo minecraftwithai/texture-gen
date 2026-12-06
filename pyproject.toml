@@ -1,0 +1,92 @@
+[project]
+name = "texture-gen"
+version = "0.1.0"
+description = "Minecraft-style texture generator operated by Claude (CLI + MCP server)."
+readme = "README.md"
+requires-python = ">=3.15"
+dependencies = [
+    "mcp>=2.3.0",
+    "numpy>=2.5.5",
+    "pillow>=13.0.0",
+    "pydantic>=2.14.4",
+    "scipy>=1.18.1",
+    "typer>=0.29.3",
+]
+
+[project.optional-dependencies]
+# AI background removal. It locks, but does NOT install on Python 3.15 yet: `rembg` needs
+# `onnxruntime` and `scikit-image`, which have no cp315 wheels (the sdist needs a C compiler).
+# The core ships its own background remover; `uv sync --all-groups` does not pull this extra.
+bg = [
+    "rembg>=2.0.89",
+]
+
+[project.scripts]
+texgen = "texture_gen.adapters.cli.app:main"
+texgen-mcp = "texture_gen.adapters.mcp.server:main"
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.170.29",
+    "mypy>=2.4.1",
+    "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
+]
+docs = [
+    "mkdocs>=1.6.1",
+    "mkdocs-material>=9.8.2",
+    "mkdocstrings-python>=2.0.11",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14"]
+build-backend = "uv_build"
+
+# --------------------------------------------------------------------------- ruff
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+# Code blocks in SPECs/docs are illustrative; do not lint or reformat them.
+extend-exclude = ["*.md"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "N", "RUF", "PTH", "NPY", "PL", "D"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D", "PLR2004"]
+
+# --------------------------------------------------------------------------- mypy
+[tool.mypy]
+strict = true
+plugins = ["pydantic.mypy"]
+mypy_path = "src"
+files = ["src"]
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true
+
+# --------------------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = [
+    "--strict-markers",
+    "--strict-config",
+    "--import-mode=importlib",
+    "-m",
+    "not perf",
+    "--cov=texture_gen",
+    "--cov-report=term-missing",
+]
+markers = ["perf: performance tests (run explicitly with `pytest -m perf`)"]
+xfail_strict = true
+
+[tool.coverage.run]
+branch = true
+source = ["texture_gen"]
