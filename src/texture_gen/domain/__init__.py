@@ -4,6 +4,7 @@ Holds no image logic and imports nothing from other project layers except `error
 """
 
 from texture_gen.domain.color import Color, Palette, PaletteSpec, Ramp, RampSpec
+from texture_gen.domain.patch import PixelEdit
 from texture_gen.domain.report import Issue, Metrics, Report, TextureResult
 from texture_gen.domain.spec import (
     DownscaleSpec,
@@ -28,6 +29,7 @@ __all__ = [
     "Mode",
     "Palette",
     "PaletteSpec",
+    "PixelEdit",
     "PostSpec",
     "RGBAImage",
     "Ramp",

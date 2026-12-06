@@ -112,3 +112,48 @@ def diagonal_line(size: int = 1024, width: float = 64.0, offset: float = 0.0) ->
     img = np.zeros((size, size, 4), dtype=np.uint8)
     img[inside] = (*OUTLINE, 255)
     return img
+
+
+# --------------------------------------------------------------------------- post-processing
+
+
+def rgba_of(hex_color: str) -> tuple[int, int, int, int]:
+    value = hex_color.lstrip("#")
+    return int(value[0:2], 16), int(value[2:4], 16), int(value[4:6], 16), 255
+
+
+def gem_item(ramp: tuple[str, ...], size: int = 16, orphans: int = 6, seed: int = 3) -> RGBAImage:
+    """A 16 px rhombus gem in the colors of ``ramp`` (dark to light), with a few orphan pixels.
+
+    Body uses the middle tone, the upper-left facet the next lighter one; ``orphans`` random body
+    pixels get the darkest tone, as a downscale would leave behind.
+    """
+    yy, xx = np.indices((size, size))
+    center = (size - 1) / 2.0
+    body = np.abs(xx - center) + np.abs(yy - center) <= size / 2.0 - 1
+    facet = body & (xx + yy < size - 2) & (np.abs(xx - yy) < size / 3.0)
+    img = np.zeros((size, size, 4), dtype=np.uint8)
+    middle = len(ramp) // 2
+    img[body] = rgba_of(ramp[middle])
+    img[facet] = rgba_of(ramp[min(middle + 1, len(ramp) - 1)])
+    rng = np.random.default_rng(seed)
+    candidates = np.argwhere(body & ~facet)
+    for y, x in candidates[rng.choice(len(candidates), size=orphans, replace=False)]:
+        img[y, x] = rgba_of(ramp[0])
+    return img
+
+
+def smooth_noise_block(ramp: tuple[str, ...], size: int = 16, seed: int = 0) -> RGBAImage:
+    """Opaque, smooth but NOT periodic noise in the colors of ``ramp``: it has visible seams."""
+    rng = np.random.default_rng(seed)
+    coarse = rng.random((5, 5))
+    grid = np.linspace(0, 4, size)
+    y0 = np.minimum(np.floor(grid).astype(int), 3)
+    ty = grid - y0
+    rows = coarse[y0] * (1 - ty)[:, None] + coarse[y0 + 1] * ty[:, None]
+    values = rows[:, y0] * (1 - ty)[None, :] + rows[:, y0 + 1] * ty[None, :]
+    levels = np.minimum((values * len(ramp)).astype(int), len(ramp) - 1)
+    img = np.zeros((size, size, 4), dtype=np.uint8)
+    for level, hex_color in enumerate(ramp):
+        img[levels == level] = rgba_of(hex_color)
+    return img
