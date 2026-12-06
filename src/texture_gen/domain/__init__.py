@@ -2,3 +2,39 @@
 
 Holds no image logic and imports nothing from other project layers except `errors`.
 """
+
+from texture_gen.domain.color import Color, PaletteSpec, RampSpec
+from texture_gen.domain.report import Issue, Metrics, Report, TextureResult
+from texture_gen.domain.spec import (
+    DownscaleSpec,
+    ExportSpec,
+    FaceSpec,
+    PostSpec,
+    ReferenceSpec,
+    ShapeSpec,
+    TextureSpec,
+)
+from texture_gen.domain.types import Face, LightDirection, Mode, RGBAImage, Severity, TextureKind
+
+__all__ = [
+    "Color",
+    "DownscaleSpec",
+    "ExportSpec",
+    "Face",
+    "FaceSpec",
+    "Issue",
+    "LightDirection",
+    "Metrics",
+    "Mode",
+    "PaletteSpec",
+    "PostSpec",
+    "RGBAImage",
+    "RampSpec",
+    "ReferenceSpec",
+    "Report",
+    "Severity",
+    "ShapeSpec",
+    "TextureKind",
+    "TextureResult",
+    "TextureSpec",
+]
