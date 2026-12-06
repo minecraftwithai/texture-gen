@@ -45,7 +45,7 @@ RULES: dict[str, LayerRule] = {
     "core": _rule({"core", "domain", "errors"}, {"numpy", "scipy", "PIL"}),
     "pipeline": _rule({"pipeline", "core", "domain", "errors"}, set()),
     "application": _rule({"application", "pipeline", "core", "domain", "infra", "errors"}, None),
-    "infra": _rule({"infra", "domain", "errors"}, {"PIL"}),
+    "infra": _rule({"infra", "domain", "errors"}, {"PIL", "numpy", "rembg"}),
     "adapters": _rule({"adapters", "application", "domain", "errors"}, None),
 }
 
@@ -152,6 +152,7 @@ def _write(root: Path, relative: str, source: str) -> None:
         ("core/color/bad.py", "from ...adapters import cli\n"),
         ("core/bad.py", "from .. import application\n"),
         ("core/bad.py", "import typer\n"),
+        ("core/preprocess/bad.py", "def load():\n    import rembg\n"),
         ("domain/bad.py", "from PIL import Image\n"),
         ("domain/bad.py", "import texture_gen.core\n"),
         ("domain/bad.py", "import texture_gen\n"),
@@ -185,6 +186,7 @@ def test_forbidden_import_is_reported(tmp_path: Path, relative: str, source: str
         ("pipeline/ok.py", "from texture_gen.core import downscale\n"),
         ("application/ok.py", "from texture_gen.infra import image_io\n"),
         ("infra/ok.py", "from PIL import Image\nfrom texture_gen.domain import spec\n"),
+        ("infra/ok.py", "def load():\n    import rembg\n"),
         ("adapters/cli/ok.py", "import typer\nfrom texture_gen.application import service\n"),
         (
             "adapters/mcp/ok.py",
