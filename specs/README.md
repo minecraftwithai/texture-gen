@@ -12,7 +12,7 @@ Arquitetura geral: [`../PLAN.md`](../PLAN.md).
 | [000](SPEC-000-bootstrap.md) | Bootstrap do projeto | 0 | — | ✅ | Done |
 | [001](SPEC-001-domain-models.md) | Modelos de domínio | 1 | 000 | ✅ | Done |
 | [002](SPEC-002-color-palette.md) | Cor e paletas | 1 | 001 | ✅ | Done |
-| [003](SPEC-003-image-io-preprocess.md) | I/O e pré-processamento | 1 | 001 | ✅ | Todo |
+| [003](SPEC-003-image-io-preprocess.md) | I/O e pré-processamento | 1 | 001 | ✅ | Done |
 | [004](SPEC-004-downscale.md) | Downscale | 2 | 002, 003 | ✅ | Todo |
 | [005](SPEC-005-procedural-generators.md) | Geradores procedurais (blocos) | 3 | 002 | parcial (stone, ore) | Todo |
 | [006](SPEC-006-item-shapes.md) | Formas de item | 3 | 002, 007 | — | Todo |
