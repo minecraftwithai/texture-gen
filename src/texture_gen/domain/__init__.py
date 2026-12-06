@@ -3,7 +3,7 @@
 Holds no image logic and imports nothing from other project layers except `errors`.
 """
 
-from texture_gen.domain.color import Color, PaletteSpec, RampSpec
+from texture_gen.domain.color import Color, Palette, PaletteSpec, Ramp, RampSpec
 from texture_gen.domain.report import Issue, Metrics, Report, TextureResult
 from texture_gen.domain.spec import (
     DownscaleSpec,
@@ -26,9 +26,11 @@ __all__ = [
     "LightDirection",
     "Metrics",
     "Mode",
+    "Palette",
     "PaletteSpec",
     "PostSpec",
     "RGBAImage",
+    "Ramp",
     "RampSpec",
     "ReferenceSpec",
     "Report",

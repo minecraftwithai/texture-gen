@@ -4,7 +4,7 @@ Only parsing, validation and formatting live here; color math is in ``core.color
 """
 
 import re
-from typing import Self
+from typing import Annotated, Self
 
 from pydantic import ConfigDict, Field, RootModel, field_validator
 
@@ -115,3 +115,20 @@ class PaletteSpec(DomainModel):
         le=0.5,
         description="Hue shift for ramps built from extracted colors (see RampSpec.hue_shift).",
     )
+
+
+type Ramp = tuple[Color, ...]
+"""Shades of one color, dark to light."""
+
+
+class Palette(DomainModel):
+    """Resolved set of allowed colors, kept as ramps (dark to light) so later steps can shade."""
+
+    ramps: tuple[Annotated[Ramp, Field(min_length=1)], ...] = Field(
+        min_length=1, description="Color ramps, each ordered from darkest to lightest."
+    )
+
+    @property
+    def colors(self) -> tuple[Color, ...]:
+        """Every distinct color of the palette, in ramp order."""
+        return tuple(dict.fromkeys(color for ramp in self.ramps for color in ramp))
