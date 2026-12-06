@@ -75,6 +75,7 @@ warn_required_dynamic_aliases = true
 # --------------------------------------------------------------------------- pytest
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["tests"]
 addopts = [
     "--strict-markers",
     "--strict-config",
