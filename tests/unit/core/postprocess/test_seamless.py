@@ -3,9 +3,10 @@ import pytest
 
 from fixtures.images import smooth_noise_block
 from helpers.color import opaque_rgb, rgb_set
-from helpers.tiling import SEAMLESS_THRESHOLD, provisional_tiling_score
 from texture_gen.core.color.presets import get_preset
 from texture_gen.core.postprocess import make_seamless
+from texture_gen.core.validation import tiling_score
+from texture_gen.core.validation.thresholds import SEAMLESS_MIN
 from texture_gen.domain.color import Palette
 
 STONE_PALETTE = get_preset("vanilla_stone")
@@ -14,21 +15,21 @@ SEEDS = range(20)
 
 
 def test_fixture_has_visible_seams() -> None:
-    scores = [provisional_tiling_score(smooth_noise_block(STONE, seed=s)) for s in SEEDS]
-    assert np.mean(scores) < SEAMLESS_THRESHOLD
+    scores = [tiling_score(smooth_noise_block(STONE, seed=s)) for s in SEEDS]
+    assert np.mean(scores) < SEAMLESS_MIN
 
 
 # --- CA3 -------------------------------------------------------------------------------------
 @pytest.mark.parametrize("seed", SEEDS)
 def test_wrap_blend_makes_noise_tile(seed: int) -> None:
     out = make_seamless(smooth_noise_block(STONE, seed=seed), "wrap_blend", STONE_PALETTE)
-    assert provisional_tiling_score(out) >= SEAMLESS_THRESHOLD
+    assert tiling_score(out) >= SEAMLESS_MIN
 
 
 @pytest.mark.parametrize("seed", SEEDS)
 def test_mirror_fix_makes_noise_tile(seed: int) -> None:
     out = make_seamless(smooth_noise_block(STONE, seed=seed), "mirror_fix")
-    assert provisional_tiling_score(out) >= SEAMLESS_THRESHOLD
+    assert tiling_score(out) >= SEAMLESS_MIN
 
 
 @pytest.mark.parametrize("method", ["wrap_blend", "mirror_fix"])
