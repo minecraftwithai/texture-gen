@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from typing import Any
 
@@ -58,3 +59,18 @@ def test_report_models_are_immutable() -> None:
     report = Report(metrics=Metrics())
     with pytest.raises(ValidationError):
         report.metrics = Metrics(color_count=1)  # type: ignore[misc]
+
+
+def test_report_to_json_sorts_keys_and_rounds_floats() -> None:
+    report = Report(
+        metrics=Metrics(color_count=3, contrast=0.123456789, coverage=0.5),
+        issues=(_issue("warning"),),
+    )
+    text = report.to_json()
+    data = json.loads(text)
+    assert list(data) == sorted(data)
+    assert list(data["metrics"]) == sorted(data["metrics"])
+    assert data["metrics"]["contrast"] == 0.1235
+    assert data["issues"][0]["code"] == "ORPHANS"
+    assert text == report.to_json()
+    assert text.startswith('{\n  "issues"')

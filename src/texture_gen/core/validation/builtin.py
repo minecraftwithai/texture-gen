@@ -1,0 +1,147 @@
+"""Built-in rules: each turns a metric into an issue with a hint for the spec."""
+
+import numpy as np
+
+from texture_gen.core.postprocess.outline import silhouette_edge
+from texture_gen.core.validation import thresholds as t
+from texture_gen.core.validation.context import ValidationContext
+from texture_gen.core.validation.rules import register_rule
+from texture_gen.domain.report import Issue, Metrics
+from texture_gen.domain.types import RGBAImage, Severity, TextureKind
+
+BOTH = frozenset(TextureKind)
+ITEM = frozenset({TextureKind.ITEM})
+BLOCK = frozenset({TextureKind.BLOCK})
+
+
+def _issue(severity: Severity, code: str, message: str, hint: str) -> list[Issue]:
+    return [Issue(severity=severity, code=code, message=message, hint=hint)]
+
+
+@register_rule("TOO_MANY_COLORS", BOTH)
+def too_many_colors(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> list[Issue]:
+    """More distinct colors than ``post.max_colors``."""
+    count = metrics.color_count
+    if ctx.max_colors is None or count is None or count <= ctx.max_colors:
+        return []
+    return _issue(
+        Severity.ERROR,
+        "TOO_MANY_COLORS",
+        f"{count} colors, more than max_colors={ctx.max_colors}",
+        "Reduce palette.max_colors or enable post.clamp",
+    )
+
+
+@register_rule("ORPHANS", BOTH)
+def orphans(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> list[Issue]:
+    """Pixels with no neighbor of the same color."""
+    count = metrics.orphan_pixels
+    if count is None or count <= t.MAX_ORPHANS:
+        return []
+    return _issue(
+        Severity.WARNING,
+        "ORPHANS",
+        f"{count} orphan pixels (no neighbor of the same color, diagonals included)",
+        "Enable post.remove_orphans",
+    )
+
+
+@register_rule("LOW_CONTRAST", BOTH)
+def low_contrast(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> list[Issue]:
+    """Lightness range too small to read the shading."""
+    value = metrics.contrast
+    if value is None or not metrics.color_count or value >= t.CONTRAST_MIN:
+        return []
+    return _issue(
+        Severity.WARNING,
+        "LOW_CONTRAST",
+        f"lightness range {value:.3f} (OKLab L) is below {t.CONTRAST_MIN}",
+        "Increase ramp contrast or steps",
+    )
+
+
+@register_rule("NOT_SEAMLESS", BLOCK)
+def not_seamless(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> list[Issue]:
+    """Block whose borders do not continue each other."""
+    score = metrics.tiling_score
+    if not ctx.expect_seamless or score is None or score >= t.SEAMLESS_MIN:
+        return []
+    return _issue(
+        Severity.ERROR,
+        "NOT_SEAMLESS",
+        f"tiling_score {score:.3f} is below {t.SEAMLESS_MIN}: the seams show when tiled",
+        "Set post.tiling='seamless'",
+    )
+
+
+@register_rule("FRAGMENTED", ITEM)
+def fragmented(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> list[Issue]:
+    """Item made of separate pieces."""
+    count = metrics.components
+    if count is None or count <= t.MAX_COMPONENTS:
+        return []
+    return _issue(
+        Severity.WARNING,
+        "FRAGMENTED",
+        f"{count} separate opaque pieces (8-connected); an item is usually one",
+        "Try downscale.method='edge_aware'",
+    )
+
+
+@register_rule("TOO_SMALL", ITEM)
+def too_small(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> list[Issue]:
+    """Item that fills too little of the canvas."""
+    coverage = metrics.coverage
+    if coverage is None or coverage >= t.COVERAGE_MIN:
+        return []
+    return _issue(
+        Severity.WARNING,
+        "TOO_SMALL",
+        f"the item covers {coverage:.0%} of the canvas, less than {t.COVERAGE_MIN:.0%}",
+        "Adjust reference.crop padding",
+    )
+
+
+@register_rule("TOO_LARGE", ITEM)
+def too_large(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> list[Issue]:
+    """Item that fills almost the whole canvas."""
+    coverage = metrics.coverage
+    if coverage is None or coverage <= t.COVERAGE_MAX:
+        return []
+    return _issue(
+        Severity.WARNING,
+        "TOO_LARGE",
+        f"the item covers {coverage:.0%} of the canvas, more than {t.COVERAGE_MAX:.0%}",
+        "Adjust reference.crop padding",
+    )
+
+
+@register_rule("SILHOUETTE_LOSS", ITEM)
+def silhouette_loss(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> list[Issue]:
+    """Silhouette far from the reference image."""
+    iou = metrics.silhouette_iou
+    if iou is None or iou >= t.SILHOUETTE_IOU_MIN:
+        return []
+    return _issue(
+        Severity.WARNING,
+        "SILHOUETTE_LOSS",
+        f"silhouette IoU with the reference is {iou:.2f}, below {t.SILHOUETTE_IOU_MIN}",
+        "Use edge_aware or simplify the reference",
+    )
+
+
+@register_rule("PURE_BLACK_OUTLINE", ITEM)
+def pure_black_outline(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> list[Issue]:
+    """Outline pixels in pure black, unless asked for."""
+    if ctx.allow_black_outline:
+        return []
+    edge = img[silhouette_edge(img)]
+    black = int(np.count_nonzero(np.all(edge[:, :3] == 0, axis=1)))
+    if black == 0:
+        return []
+    return _issue(
+        Severity.WARNING,
+        "PURE_BLACK_OUTLINE",
+        f"{black} outline pixels are pure black #000000",
+        "Use outline='darken_base'",
+    )

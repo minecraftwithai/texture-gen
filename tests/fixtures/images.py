@@ -157,3 +157,22 @@ def smooth_noise_block(ramp: tuple[str, ...], size: int = 16, seed: int = 0) -> 
     for level, hex_color in enumerate(ramp):
         img[levels == level] = rgba_of(hex_color)
     return img
+
+
+def periodic_noise_block(
+    ramp: tuple[str, ...], size: int = 16, seed: int = 0, cells: int = 4
+) -> RGBAImage:
+    """Opaque smooth noise in the colors of ``ramp`` that tiles: the coarse grid wraps around."""
+    rng = np.random.default_rng(seed)
+    coarse = rng.random((cells, cells))
+    t = np.arange(size) * cells / size
+    i0 = np.floor(t).astype(int) % cells
+    i1 = (i0 + 1) % cells
+    f = t - np.floor(t)
+    rows = coarse[i0] * (1 - f)[:, None] + coarse[i1] * f[:, None]
+    values = rows[:, i0] * (1 - f)[None, :] + rows[:, i1] * f[None, :]
+    levels = np.minimum((values * len(ramp)).astype(int), len(ramp) - 1)
+    img = np.zeros((size, size, 4), dtype=np.uint8)
+    for level, hex_color in enumerate(ramp):
+        img[levels == level] = rgba_of(hex_color)
+    return img
