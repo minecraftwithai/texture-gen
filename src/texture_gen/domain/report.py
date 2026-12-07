@@ -1,6 +1,8 @@
 """Validation report and the result of a generation (PLAN §3.5)."""
 
+import json
 from pathlib import Path
+from typing import Any
 
 from pydantic import Field
 
@@ -9,6 +11,8 @@ from texture_gen.domain.spec import TextureSpec
 from texture_gen.domain.types import Severity
 
 ISSUE_CODE_PATTERN = r"^[A-Z][A-Z0-9_]*$"
+JSON_FLOAT_DECIMALS = 4
+"""Decimal places of every float in ``Report.to_json``."""
 
 
 def _ratio(description: str) -> float | None:
@@ -24,7 +28,9 @@ class Metrics(DomainModel):
 
     color_count: int | None = _count("Distinct opaque colors.")
     palette_compliance: float | None = _ratio("Fraction of opaque pixels that are palette colors.")
-    orphan_pixels: int | None = _count("Pixels with no 4-connected neighbor of the same color.")
+    orphan_pixels: int | None = _count(
+        "Pixels with no 8-connected neighbor (diagonals count) of the same color."
+    )
     contrast: float | None = Field(
         default=None, ge=0.0, description="Lightness range (OKLab L, max - min) of opaque pixels."
     )
@@ -74,6 +80,25 @@ class Report(DomainModel):
             The matching issues.
         """
         return tuple(issue for issue in self.issues if issue.severity is severity)
+
+    def to_json(self) -> str:
+        """Serialize to stable JSON for Claude: sorted keys, indent 2, floats with 4 decimals.
+
+        Returns:
+            The same text for the same report (issues keep their order).
+        """
+        data = _round_floats(self.model_dump(mode="json"))
+        return json.dumps(data, sort_keys=True, indent=2, ensure_ascii=False)
+
+
+def _round_floats(value: Any) -> Any:
+    if isinstance(value, float):
+        return round(value, JSON_FLOAT_DECIMALS)
+    if isinstance(value, dict):
+        return {key: _round_floats(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_round_floats(item) for item in value]
+    return value
 
 
 class TextureResult(DomainModel):
