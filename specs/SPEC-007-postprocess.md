@@ -60,7 +60,7 @@ Operações puras e composáveis, cada uma ligada/desligada e parametrizada pela
 ## Critérios de aceite
 - [x] CA1 `remove_orphans` elimina 100% dos pixels isolados de uma fixture com ruído salt-and-pepper e não altera regiões ≥ 2 px.
 - [x] CA2 Depois de `outline("darken_base")`, todo pixel opaco adjacente ao transparente pertence ao conjunto de tons mais escuros.
-- [x] CA3 Depois de `make_seamless`, a métrica de tiling (SPEC-008) ≥ limiar em 20 seeds aleatórias de ruído (provisória; revalidar na SPEC-008).
+- [x] CA3 Depois de `make_seamless`, a métrica de tiling (SPEC-008) ≥ limiar em 20 seeds aleatórias de ruído.
 - [x] CA4 Depois do pipeline de pós-processamento, nenhuma cor fica fora da paleta (propriedade).
 - [x] CA5 `apply_patch` com coordenada fora do canvas gera `SpecError`.
 - [x] CA6 Operações idempotentes onde fizer sentido (`clamp_palette`, `remove_orphans` aplicado 2× = 1×).
@@ -68,9 +68,8 @@ Operações puras e composáveis, cada uma ligada/desligada e parametrizada pela
 ## Testes
 Unit + propriedade + golden antes/depois.
 
-Enquanto a SPEC-008 não define o `tiling_score`, o CA3 usa uma métrica provisória nos testes:
-`min(1, média do ΔE_OK entre pixels vizinhos no interior / média do ΔE_OK através das emendas)`, com limiar 0.9 (o
-mesmo do `NOT_SEAMLESS` da SPEC-008), sobre ruído suave não periódico em 20 seeds.
+O CA3 usa o `tiling_score` da SPEC-008 com o limiar `SEAMLESS_MIN` (0.9), sobre ruído suave não periódico em 20
+seeds. Até a SPEC-008, usava uma métrica provisória definida nos testes.
 
 ## Notas
 - 2026-12-06: lacunas resolvidas antes da implementação (aprovado pelo dev): contorno **interno** (escolha do dev,
@@ -88,3 +87,5 @@ mesmo do `NOT_SEAMLESS` da SPEC-008), sobre ruído suave não periódico em 20 s
     quantização da mistura.
   - A métrica provisória do CA3 deu 1.000 nas 20 seeds para as duas versões do `wrap_blend`: ela satura e não
     distingue qualidade. A escolha foi visual; o `tiling_score` da SPEC-008 precisa ser mais exigente.
+- 2026-12-06 (SPEC-008): CA3 revalidado com o `tiling_score` oficial. `wrap_blend` e `mirror_fix` passam nas 20
+  seeds, e o ruído de entrada tem média abaixo de 0.9. A métrica provisória (`tests/helpers/tiling.py`) foi removida.
