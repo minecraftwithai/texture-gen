@@ -19,17 +19,26 @@ from texture_gen.core.postprocess import (
     remove_orphans,
 )
 from texture_gen.core.preprocess import prepare_reference
-from texture_gen.core.preview import block_sheet, item_sheet
+from texture_gen.core.preview import (
+    block_panels,
+    comparison_row,
+    compose_sheet,
+    item_panels,
+)
 from texture_gen.core.validation import ValidationContext, validate
+from texture_gen.core.vanilla import recolor
 from texture_gen.domain.color import Palette
 from texture_gen.domain.report import Issue, Report
 from texture_gen.domain.spec import PostSpec, ReferenceSpec, TextureSpec
-from texture_gen.domain.types import Face, RGBAImage, Severity, TextureKind
+from texture_gen.domain.types import Face, Mode, RGBAImage, Severity, TextureKind
+from texture_gen.domain.vanilla import VanillaSpec
 from texture_gen.errors import GenerationError, SpecError
 from texture_gen.pipeline.context import PipelineContext
 
 type ImageLoader = Callable[[Path], RGBAImage]
 """Reads a reference image file (injected by the application: the pipeline does no I/O)."""
+type VanillaLoader = Callable[[str, str | None], RGBAImage]
+"""Reads a vanilla texture by name and Minecraft version (injected by the application)."""
 
 _FACE_INDEX = {face: index for index, face in enumerate(Face)}
 _MAIN_FACES = (Face.ALL, Face.SIDE)
@@ -134,6 +143,64 @@ class Generate:
             for face in ordered_faces(spec.faces)
         }
         return replace(ctx, faces=faces)
+
+
+def _vanilla(spec: TextureSpec) -> VanillaSpec:
+    if spec.vanilla is None:
+        msg = "mode='vanilla' requires 'vanilla' with the texture to recolor"
+        raise SpecError(msg)
+    return spec.vanilla
+
+
+def no_vanilla(texture: str, version: str | None) -> RGBAImage:
+    """Vanilla loader used when none is configured.
+
+    Raises:
+        SpecError: Always.
+    """
+    msg = (
+        f"cannot read vanilla texture {texture!r}: vanilla textures are not configured in this "
+        "service (it needs the user's Minecraft install)"
+    )
+    raise SpecError(msg)
+
+
+@dataclass(frozen=True)
+class LoadVanilla:
+    """Read the vanilla texture (and its base) of ``spec.vanilla`` into ``source``/``base``.
+
+    Attributes:
+        load_vanilla: Reads a texture by name and Minecraft version.
+    """
+
+    load_vanilla: VanillaLoader = no_vanilla
+    name: str = "load_vanilla"
+
+    def __call__(self, ctx: PipelineContext) -> PipelineContext:
+        """Load the texture; its side must equal ``spec.size``."""
+        vanilla = _vanilla(ctx.spec)
+        source = self.load_vanilla(vanilla.texture, vanilla.version)
+        side = max(source.shape[:2])
+        if side != ctx.spec.size:
+            msg = (
+                f"vanilla texture {vanilla.texture!r} is {side} px: set size={side} "
+                "(vanilla textures keep their size)"
+            )
+            raise SpecError(msg)
+        base = None if vanilla.base is None else self.load_vanilla(vanilla.base, vanilla.version)
+        return replace(ctx, source=source, base=base)
+
+
+@dataclass(frozen=True)
+class Recolor:
+    """Recolor the vanilla texture with ``spec.vanilla.recolor`` (face ``all``)."""
+
+    name: str = "recolor"
+
+    def __call__(self, ctx: PipelineContext) -> PipelineContext:
+        """Apply the recolor rules; the drawing stays the vanilla one."""
+        rules = _vanilla(ctx.spec).recolor
+        return replace(ctx, faces={Face.ALL: recolor(ctx.require_source(), rules, ctx.base)})
 
 
 @dataclass(frozen=True)
@@ -256,15 +323,21 @@ class Validate:
 
 @dataclass(frozen=True)
 class RenderPreview:
-    """Compose the preview sheet (SPEC-009): item sheet or block sheet."""
+    """Compose the preview sheet (SPEC-009): item sheet or block sheet.
+
+    In mode='vanilla' a last row shows the vanilla texture next to the result.
+    """
 
     name: str = "render_preview"
 
     def __call__(self, ctx: PipelineContext) -> PipelineContext:
         """Render the sheet with the resolved palette."""
         faces = ctx.require_faces()
+        main = faces[_main_face(faces)]
         if ctx.spec.kind is TextureKind.ITEM:
-            sheet = item_sheet(faces[_main_face(faces)], ctx.palette)
+            rows = item_panels(main, ctx.palette)
         else:
-            sheet = block_sheet(faces, ctx.palette)
-        return replace(ctx, preview=sheet)
+            rows = block_panels(faces, ctx.palette)
+        if ctx.spec.mode is Mode.VANILLA and ctx.source is not None:
+            rows.append(comparison_row(ctx.source, main))
+        return replace(ctx, preview=compose_sheet(rows))

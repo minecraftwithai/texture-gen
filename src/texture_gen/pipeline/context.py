@@ -20,7 +20,9 @@ class PipelineContext:
     Attributes:
         spec: The resolved spec being executed.
         rng: Random generator derived from ``spec.seed``.
-        source: Reference image, as loaded and then as prepared (mode='reference').
+        source: Reference image, as loaded and then as prepared (mode='reference'), or the
+            vanilla texture (mode='vanilla').
+        base: Vanilla texture the source is drawn over, e.g. stone under an ore.
         reference_mask: Full-resolution silhouette of the prepared reference (items).
         palette: Resolved palette.
         faces: Texture per face; items and reference blocks use ``Face.ALL`` only.
@@ -32,6 +34,7 @@ class PipelineContext:
     spec: TextureSpec
     rng: np.random.Generator
     source: RGBAImage | None = None
+    base: RGBAImage | None = None
     reference_mask: NDArray[np.bool_] | None = None
     palette: Palette | None = None
     faces: Mapping[Face, RGBAImage] = field(default_factory=dict)
