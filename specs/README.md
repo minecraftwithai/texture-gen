@@ -14,7 +14,7 @@ Arquitetura geral: [`../PLAN.md`](../PLAN.md).
 | [002](SPEC-002-color-palette.md) | Cor e paletas | 1 | 001 | ✅ | Done |
 | [003](SPEC-003-image-io-preprocess.md) | I/O e pré-processamento | 1 | 001 | ✅ | Done |
 | [004](SPEC-004-downscale.md) | Downscale | 2 | 002, 003 | ✅ | Done |
-| [005](SPEC-005-procedural-generators.md) | Geradores procedurais (blocos) | 3 | 002 | parcial (stone, ore) | Todo |
+| [005](SPEC-005-procedural-generators.md) | Geradores procedurais (blocos) | 3 | 002 | parcial (stone, ore) | In progress (MVP feito) |
 | [006](SPEC-006-item-shapes.md) | Formas de item | 3 | 002, 007 | — | Todo |
 | [007](SPEC-007-postprocess.md) | Pós-processamento | 2 | 002 | ✅ | Done |
 | [008](SPEC-008-validation.md) | Validação e métricas | 2 | 001, 002 | ✅ | Done |
