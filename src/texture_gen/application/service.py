@@ -1,8 +1,9 @@
 """``TextureService``: the facade every adapter calls (CLI and MCP behave the same)."""
 
+import os
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import ValidationError
 
@@ -12,16 +13,20 @@ from texture_gen.core.color.presets import get_preset, list_presets
 from texture_gen.core.generators import list_generators
 from texture_gen.core.patch import apply_patch
 from texture_gen.core.preprocess import list_removers, register_remover
+from texture_gen.core.preview import block_sheet, item_sheet
 from texture_gen.core.validation import ValidationContext, validate
+from texture_gen.core.vanilla import color_counts
 from texture_gen.domain.catalog import GeneratorInfo, PaletteInfo
 from texture_gen.domain.export import ExportResult
 from texture_gen.domain.patch import PixelEdit
 from texture_gen.domain.report import Report, TextureResult
 from texture_gen.domain.spec import ExportSpec, TextureSpec
-from texture_gen.domain.types import Face, RGBAImage, TextureKind
+from texture_gen.domain.types import Face, Mode, RGBAImage, TextureKind
+from texture_gen.domain.vanilla import VanillaDownload, VanillaTextureInfo, VanillaTextureList
 from texture_gen.errors import ExportError, GenerationError, SpecError
 from texture_gen.infra.image_io import load_image, save_png
 from texture_gen.infra.rembg_remover import RembgRemover
+from texture_gen.infra.vanilla import VanillaLibrary
 from texture_gen.pipeline import (
     PipelineContext,
     build_pipeline,
@@ -32,6 +37,8 @@ from texture_gen.pipeline import (
 
 DEFAULT_WORKDIR = Path("out")
 """Work dir used when none is given: ``./out/<name>/``."""
+VANILLA_PREVIEWS = "_vanilla"
+"""Subfolder of the work dir with the previews of vanilla textures."""
 
 
 def register_rembg() -> None:
@@ -68,15 +75,22 @@ class TextureService:
     ``<name>.spec.json`` (the resolved spec, which reproduces the texture byte for byte).
     """
 
-    def __init__(self, workdir: Path = DEFAULT_WORKDIR, exporter: Exporter | None = None) -> None:
+    def __init__(
+        self,
+        workdir: Path = DEFAULT_WORKDIR,
+        exporter: Exporter | None = None,
+        vanilla: VanillaLibrary | None = None,
+    ) -> None:
         """Create the service.
 
         Args:
             workdir: Folder that receives one subfolder per texture.
             exporter: Writes into a mod's assets (SPEC-010); without it ``export`` fails.
+            vanilla: The user's Minecraft textures; by default found from the environment.
         """
         self._workdir = Path(workdir)
         self._exporter = exporter
+        self._vanilla = vanilla or VanillaLibrary.from_env(os.environ)
 
     def generate(self, spec: TextureSpec) -> TextureResult:
         """Make the texture described by ``spec`` and write its files.
@@ -92,8 +106,11 @@ class TextureService:
             GenerationError: A pipeline stage failed; ``stage`` names it.
             ExportError: A file cannot be written.
         """
-        resolved = resolve_spec(spec)
-        ctx = build_pipeline(resolved, load_image=load_image).run(start_context(resolved))
+        resolved = resolve_spec(self._pin_vanilla(spec))
+        pipeline = build_pipeline(
+            resolved, load_image=load_image, load_vanilla=self._vanilla.read_texture
+        )
+        ctx = pipeline.run(start_context(resolved))
         files = TextureFiles(self._workdir / resolved.name, resolved.name)
         return self._write(files, resolved, ctx, files.faces(resolved))
 
@@ -158,7 +175,10 @@ class TextureService:
         faces = {key: _read_texture(path) for key, path in paths.items()}
         faces[face] = apply_patch(faces[face], edits)
         start = replace(start_context(resolved), faces=faces)
-        ctx = build_review_pipeline(resolved, load_image=load_image).run(start)
+        review = build_review_pipeline(
+            resolved, load_image=load_image, load_vanilla=self._vanilla.read_texture
+        )
+        ctx = review.run(start)
         return self._write(files, resolved, ctx, paths)
 
     def validate(self, texture: Path, kind: TextureKind) -> Report:
@@ -203,7 +223,62 @@ class TextureService:
         """The palette presets, sorted by name."""
         return [PaletteInfo(name=name, ramps=get_preset(name).ramps) for name in list_presets()]
 
+    def vanilla_textures(
+        self,
+        contains: str = "",
+        kind: Literal["block", "item"] | None = None,
+        version: str | None = None,
+    ) -> VanillaTextureList:
+        """Vanilla texture names of the user's Minecraft, filtered by substring and kind.
+
+        Raises:
+            VanillaError: The game (or that version) is not available.
+        """
+        resolved = self._vanilla.resolve_version(version)
+        names = self._vanilla.list_textures(resolved, contains, kind)
+        return VanillaTextureList(version=resolved, textures=tuple(names))
+
+    def vanilla_texture(self, texture: str, version: str | None = None) -> VanillaTextureInfo:
+        """A vanilla texture's colors (most used first) and a preview sheet of it.
+
+        The sheet is written to ``<workdir>/_vanilla/``.
+
+        Raises:
+            VanillaError: The game, the version or the texture is not available.
+        """
+        resolved = self._vanilla.resolve_version(version)
+        img = self._vanilla.read_texture(texture, resolved)
+        sheet = item_sheet(img) if texture.startswith("item/") else block_sheet({Face.ALL: img})
+        preview = self._workdir / VANILLA_PREVIEWS / f"{texture.replace('/', '_')}_preview.png"
+        save_png(sheet, preview)
+        return VanillaTextureInfo(
+            texture=texture,
+            version=resolved,
+            size=max(img.shape[:2]),
+            colors=tuple(color_counts(img)),
+            preview_path=preview,
+        )
+
+    def download_minecraft(self, version: str | None = None) -> VanillaDownload:
+        """Download the official Minecraft client (from Mojang) to read its textures.
+
+        Nothing is downloaded when that version is already on disk.
+
+        Raises:
+            VanillaError: Unknown version, failed download or wrong checksum.
+        """
+        return self._vanilla.download(version)
+
     # ------------------------------------------------------------------ helpers
+
+    def _pin_vanilla(self, spec: TextureSpec) -> TextureSpec:
+        """Fix ``vanilla.version`` to the version used, so ``.spec.json`` reproduces it."""
+        if spec.mode is not Mode.VANILLA or spec.vanilla is None or spec.vanilla.version:
+            return spec
+        version = self._vanilla.resolve_version(None)
+        return spec.model_copy(
+            update={"vanilla": spec.vanilla.model_copy(update={"version": version})}
+        )
 
     @staticmethod
     def _sidecar(texture: Path) -> TextureSpec:

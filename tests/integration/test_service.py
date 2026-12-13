@@ -249,3 +249,81 @@ def test_convert_builds_a_reference_spec(service: TextureService, sword_ref: Pat
 def test_convert_with_a_bad_name_is_a_spec_error(service: TextureService, sword_ref: Path) -> None:
     with pytest.raises(SpecError, match="name"):
         service.convert(sword_ref, TextureKind.ITEM, "Ember Sword")
+
+
+# --------------------------------------------------------------------------- vanilla (SPEC-016)
+
+
+@pytest.fixture
+def vanilla_service(tmp_path: Path) -> TextureService:
+    from helpers.vanilla import install  # noqa: PLC0415
+    from texture_gen.infra.vanilla import VanillaLibrary  # noqa: PLC0415
+
+    install(tmp_path / ".minecraft", "1.0", "2020-01-01T00:00:00+00:00")
+    install(tmp_path / ".minecraft", "2.0", "2021-01-01T00:00:00+00:00")
+    library = VanillaLibrary(tmp_path / ".minecraft", tmp_path / "cache", fetch=_no_web)
+    return TextureService(workdir=tmp_path / "out", vanilla=library)
+
+
+def _no_web(url: str) -> bytes:
+    raise AssertionError(url)
+
+
+RUBY_ORE = {
+    "name": "ruby_ore",
+    "kind": "block",
+    "mode": "vanilla",
+    "vanilla": {
+        "texture": "block/diamond_ore",
+        "base": "block/stone",
+        "recolor": [{"to": "#d01c3a"}],
+    },
+}
+
+
+def test_vanilla_generate_pins_the_version_and_reproduces(
+    vanilla_service: TextureService, tmp_path: Path
+) -> None:
+    first = vanilla_service.generate(TextureSpec.model_validate(RUBY_ORE))
+    folder = tmp_path / "out" / "ruby_ore"
+    _check_outputs(first, folder, "ruby_ore")
+    saved = TextureSpec.model_validate_json((folder / "ruby_ore.spec.json").read_text("utf-8"))
+    assert saved.vanilla is not None
+    assert saved.vanilla.version == "2.0"
+    texture_bytes = first.texture_paths[0].read_bytes()
+    again = vanilla_service.generate(saved)
+    assert again.texture_paths[0].read_bytes() == texture_bytes
+
+
+def test_vanilla_patch_keeps_working(vanilla_service: TextureService) -> None:
+    result = vanilla_service.generate(TextureSpec.model_validate(RUBY_ORE))
+    patched = vanilla_service.patch(
+        result.texture_paths[0], [PixelEdit(x=0, y=0, color=Color("#ff00ff"))]
+    )
+    assert patched.report.metrics.orphan_pixels is not None
+
+
+def test_vanilla_catalog(vanilla_service: TextureService) -> None:
+    listing = vanilla_service.vanilla_textures(contains="ore")
+    assert listing.version == "2.0"
+    assert listing.textures == ("block/diamond_ore",)
+    info = vanilla_service.vanilla_texture("block/diamond_ore", version="1.0")
+    assert info.version == "1.0"
+    assert info.size == 16
+    assert info.colors[0].pixels >= info.colors[-1].pixels
+    assert sum(c.pixels for c in info.colors) == 256
+    assert info.preview_path.is_file()
+
+
+def test_download_goes_through_the_library(tmp_path: Path) -> None:
+    from helpers.vanilla import install, version_json  # noqa: PLC0415
+    from texture_gen.infra.vanilla import VanillaLibrary  # noqa: PLC0415
+
+    data = install(tmp_path / ".minecraft", "1.0", "2020-01-01T00:00:00+00:00", jar=False)
+    url = version_json("1.0", "x", "release", data)["downloads"]["client"]["url"]  # type: ignore[index]
+    library = VanillaLibrary(tmp_path / ".minecraft", tmp_path / "cache", fetch=lambda u: data)
+    service = TextureService(workdir=tmp_path / "out", vanilla=library)
+    result = service.download_minecraft("1.0")
+    assert result.version == "1.0"
+    assert result.path.is_file()
+    assert url.startswith("https://piston-data.mojang.com/")
