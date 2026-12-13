@@ -1,0 +1,71 @@
+"""Turn every 'auto' of a spec into the concrete value the pipeline will use."""
+
+from texture_gen.core.downscale import default_method, list_downscalers
+from texture_gen.domain.spec import DownscaleSpec, TextureSpec
+from texture_gen.domain.types import TextureKind
+from texture_gen.errors import SpecError
+
+DEFAULT_EXTRACT_COLORS = {TextureKind.ITEM: 6, TextureKind.BLOCK: 8}
+"""Colors extracted from the reference when ``palette.max_colors`` is null."""
+
+_AUTO = "auto"
+
+
+def _downscale_method(spec: TextureSpec) -> str:
+    method = spec.downscale.method
+    if method == _AUTO:
+        if spec.kind is TextureKind.ITEM and not spec.downscale.preserve_edges:
+            return "mode"
+        return default_method(spec.kind)
+    if method not in list_downscalers():
+        available = ", ".join(list_downscalers())
+        msg = f"unknown downscale method {method!r}: set downscale.method to auto, {available}"
+        raise SpecError(msg)
+    return method
+
+
+def _downscale(spec: TextureSpec) -> DownscaleSpec:
+    return spec.downscale.model_copy(update={"method": _downscale_method(spec)})
+
+
+def resolve_spec(spec: TextureSpec) -> TextureSpec:
+    """Return ``spec`` with the defaults that depend on the texture kind made explicit.
+
+    ``post.tiling``: seamless for blocks, none for items. ``post.outline``: darken_base for items,
+    none for blocks. ``downscale.method``: edge_aware for items (mode without
+    ``preserve_edges``), box for blocks. ``palette.max_colors`` with ``extract``: 6 for items, 8
+    for blocks. ``reference.path`` becomes absolute. Applying it twice changes nothing.
+
+    Args:
+        spec: The spec as written.
+
+    Returns:
+        The resolved spec, the one that is executed, reported and saved.
+
+    Raises:
+        SpecError: If ``downscale.method`` names no registered downscaler.
+    """
+    is_item = spec.kind is TextureKind.ITEM
+    post = spec.post
+    post = post.model_copy(
+        update={
+            "tiling": ("none" if is_item else "seamless") if post.tiling == _AUTO else post.tiling,
+            "outline": ("darken_base" if is_item else "none")
+            if post.outline == _AUTO
+            else post.outline,
+        }
+    )
+    palette = spec.palette
+    if palette.extract and palette.max_colors is None:
+        palette = palette.model_copy(update={"max_colors": DEFAULT_EXTRACT_COLORS[spec.kind]})
+    reference = spec.reference
+    if reference is not None:
+        reference = reference.model_copy(update={"path": reference.path.absolute()})
+    return spec.model_copy(
+        update={
+            "post": post,
+            "palette": palette,
+            "reference": reference,
+            "downscale": _downscale(spec),
+        }
+    )

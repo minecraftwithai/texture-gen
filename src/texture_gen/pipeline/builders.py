@@ -1,0 +1,69 @@
+"""Builds the right pipeline for a spec (Builder): one stage list per (mode, kind)."""
+
+from texture_gen.domain.spec import TextureSpec
+from texture_gen.domain.types import Mode, TextureKind
+from texture_gen.pipeline.pipeline import Pipeline
+from texture_gen.pipeline.stage import Stage
+from texture_gen.pipeline.stages import (
+    Downscale,
+    Generate,
+    ImageLoader,
+    LoadReference,
+    PostProcess,
+    Preprocess,
+    RasterizeShape,
+    RenderPreview,
+    ResolvePalette,
+    Validate,
+)
+
+
+def _review() -> tuple[Stage, ...]:
+    return Validate(), RenderPreview()
+
+
+def _palette(spec: TextureSpec, load_image: ImageLoader) -> tuple[Stage, ...]:
+    if spec.mode is Mode.REFERENCE:
+        return LoadReference(load_image), Preprocess(), ResolvePalette()
+    return (ResolvePalette(),)
+
+
+def build_pipeline(spec: TextureSpec, *, load_image: ImageLoader) -> Pipeline:
+    """The pipeline that makes the texture of ``spec``.
+
+    - reference+item: load → preprocess → palette → downscale → post → validate → preview
+    - reference+block: same, and post makes it seamless
+    - describe+block: palette → generate (per face) → post (orphans, clamp) → validate → preview
+    - describe+item: palette → rasterize shape → post → validate → preview
+
+    Args:
+        spec: The resolved spec (see :func:`resolve_spec`).
+        load_image: Reads the reference image (I/O stays in the application).
+
+    Returns:
+        The pipeline; run it on :func:`start_context`.
+    """
+    make: tuple[Stage, ...]
+    match spec.mode, spec.kind:
+        case Mode.REFERENCE, TextureKind.ITEM:
+            make = (Downscale(), PostProcess())
+        case Mode.REFERENCE, TextureKind.BLOCK:
+            make = (Downscale(), PostProcess(seamless=True))
+        case Mode.DESCRIBE, TextureKind.BLOCK:
+            make = (Generate(), PostProcess(light=False))
+        case _:
+            make = (RasterizeShape(), PostProcess())
+    return Pipeline((*_palette(spec, load_image), *make, *_review()))
+
+
+def build_review_pipeline(spec: TextureSpec, *, load_image: ImageLoader) -> Pipeline:
+    """Re-check faces that already exist (after a patch): palette → validate → preview.
+
+    Args:
+        spec: The resolved spec of the texture.
+        load_image: Reads the reference image, when the palette is extracted from it.
+
+    Returns:
+        The pipeline; run it on a context whose ``faces`` are set.
+    """
+    return Pipeline((*_palette(spec, load_image), *_review()))
