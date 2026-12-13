@@ -1,0 +1,68 @@
+"""Where a texture's files live in the work dir: ``<workdir>/<name>/``."""
+
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+from texture_gen.domain.spec import TextureSpec
+from texture_gen.domain.types import Face
+from texture_gen.pipeline import ordered_faces
+
+SPEC_SUFFIX = ".spec.json"
+REPORT_SUFFIX = ".report.json"
+PREVIEW_SUFFIX = "_preview.png"
+
+
+def face_file(name: str, face: Face) -> str:
+    """File name of one face: ``<name>.png`` for ``all``, else ``<name>_<face>.png``."""
+    return f"{name}.png" if face is Face.ALL else f"{name}_{face}.png"
+
+
+@dataclass(frozen=True)
+class TextureFiles:
+    """The files of one texture in ``folder``.
+
+    Attributes:
+        folder: The texture's folder.
+        name: The spec name.
+    """
+
+    folder: Path
+    name: str
+
+    def faces(self, spec: TextureSpec) -> dict[Face, Path]:
+        """Path of every face ``spec`` makes, in face order (``all`` only without ``faces``)."""
+        faces = ordered_faces(spec.faces) if spec.faces else [Face.ALL]
+        return {face: self.folder / face_file(self.name, face) for face in faces}
+
+    @property
+    def preview(self) -> Path:
+        """The preview sheet."""
+        return self.folder / f"{self.name}{PREVIEW_SUFFIX}"
+
+    @property
+    def report(self) -> Path:
+        """The JSON report."""
+        return self.folder / f"{self.name}{REPORT_SUFFIX}"
+
+    @property
+    def spec(self) -> Path:
+        """The resolved spec, to reproduce the texture."""
+        return self.folder / f"{self.name}{SPEC_SUFFIX}"
+
+
+def spec_json(spec: TextureSpec) -> str:
+    """The spec as stable JSON (sorted keys, indent 2, final newline)."""
+    data: Mapping[str, object] = spec.model_dump(mode="json")
+    return json.dumps(data, sort_keys=True, indent=2, ensure_ascii=False) + "\n"
+
+
+def sidecar_candidates(texture: Path) -> list[Path]:
+    """Spec files that may describe ``texture``: ``<stem>.spec.json``, then without ``_<face>``."""
+    stems = [texture.stem]
+    for face in Face:
+        suffix = f"_{face}"
+        if face is not Face.ALL and texture.stem.endswith(suffix):
+            stems.append(texture.stem.removesuffix(suffix))
+    return [texture.with_name(f"{stem}{SPEC_SUFFIX}") for stem in stems]
