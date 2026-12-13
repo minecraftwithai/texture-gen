@@ -19,7 +19,21 @@ class ReferenceImageError(TextureGenError):
 
 
 class GenerationError(TextureGenError):
-    """A generation step failed to produce a valid texture."""
+    """A generation step failed to produce a valid texture.
+
+    Attributes:
+        stage: Name of the pipeline stage that failed, when known.
+    """
+
+    def __init__(self, message: str, stage: str | None = None) -> None:
+        """Create the error.
+
+        Args:
+            message: What failed and how to fix it.
+            stage: Name of the pipeline stage that failed, if any.
+        """
+        super().__init__(message)
+        self.stage = stage
 
 
 class ExportError(TextureGenError):

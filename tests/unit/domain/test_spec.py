@@ -316,3 +316,16 @@ def test_spec_is_immutable(describe_block: dict[str, Any]) -> None:
         spec.post.max_colors = 3  # type: ignore[misc]
     with pytest.raises(ValidationError):
         spec.faces[Face.ALL].generator = "stone"  # type: ignore[misc]
+
+
+def test_negative_seed_is_rejected() -> None:
+    with pytest.raises(ValidationError, match="greater than or equal to 0"):
+        TextureSpec.model_validate(
+            {
+                "name": "stone",
+                "kind": "block",
+                "mode": "describe",
+                "seed": -1,
+                "faces": {"all": {"generator": "stone"}},
+            }
+        )

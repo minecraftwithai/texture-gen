@@ -9,13 +9,13 @@ from texture_gen.core.generators import stone as _stone  # noqa: F401  (register
 from texture_gen.core.generators.noise import fbm, to_levels, tone_weights, value_noise, worley
 from texture_gen.core.generators.registry import (
     Generator,
-    GeneratorInfo,
     get_generator,
     list_generators,
     pick_ramp,
     register_generator,
     run_generator,
 )
+from texture_gen.domain.catalog import GeneratorInfo
 
 __all__ = [
     "Generator",
