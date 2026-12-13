@@ -46,3 +46,7 @@ Escrever PNGs e JSONs na estrutura de `assets/` de um mod Java (Fabric/NeoForge)
 
 ## Testes
 Unit + integração em `tmp_path`, com snapshot dos JSONs.
+
+## Notas
+- SPEC-011: o contrato já existe. `Exporter` (Protocol em `application/ports.py`) e `ExportResult`
+  (`domain/export.py`: `created`, `updated`, `skipped`). `TextureService(exporter=...)` delega o `export` para ele.

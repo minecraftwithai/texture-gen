@@ -8,6 +8,7 @@ from typing import Any, Protocol
 import numpy as np
 
 from texture_gen.domain.base import DomainModel
+from texture_gen.domain.catalog import GeneratorInfo
 from texture_gen.domain.color import Palette, Ramp
 from texture_gen.domain.types import RGBAImage
 from texture_gen.errors import SpecError
@@ -24,23 +25,6 @@ class Generator(Protocol):
     ) -> RGBAImage:
         """Generate the texture; ``params`` is an instance of the registered params model."""
         ...
-
-
-@dataclass(frozen=True)
-class GeneratorInfo:
-    """What Claude needs to use a generator (served by the ``list_generators`` tool).
-
-    Attributes:
-        name: Registered name, used in ``faces.<face>.generator``.
-        description: First line of the generator docstring.
-        params_schema: JSON Schema of the parameters.
-        example: Valid example parameters.
-    """
-
-    name: str
-    description: str
-    params_schema: dict[str, Any]
-    example: dict[str, Any]
 
 
 @dataclass(frozen=True)

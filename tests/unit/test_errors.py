@@ -18,3 +18,13 @@ def test_errors_derive_from_base(error: type[TextureGenError]) -> None:
 
 def test_base_error_is_an_exception() -> None:
     assert issubclass(TextureGenError, Exception)
+
+
+def test_generation_error_carries_the_stage() -> None:
+    error = GenerationError("downscale failed", stage="downscale")
+    assert error.stage == "downscale"
+    assert str(error) == "downscale failed"
+
+
+def test_generation_error_stage_is_optional() -> None:
+    assert GenerationError("boom").stage is None

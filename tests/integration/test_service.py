@@ -1,0 +1,231 @@
+"""``TextureService`` end to end on disk (SPEC-011: CA1, CA2, CA4 and the other use cases)."""
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from fixtures.images import smooth_noise_block, synthetic_sword
+from helpers.specs import block_reference_spec, block_spec, item_describe_spec, item_reference_spec
+from texture_gen.application import TextureService
+from texture_gen.domain.catalog import GeneratorInfo, PaletteInfo
+from texture_gen.domain.color import Color
+from texture_gen.domain.export import ExportResult
+from texture_gen.domain.patch import PixelEdit
+from texture_gen.domain.report import Report, TextureResult
+from texture_gen.domain.spec import ExportSpec, TextureSpec
+from texture_gen.domain.types import TextureKind
+from texture_gen.errors import ExportError, GenerationError, SpecError
+
+MOSS = ("#2f3d24", "#46593a", "#5f7a4f", "#7d9a66", "#a3bd88")
+
+
+def _png(path: Path, img: np.ndarray) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(img).save(path)
+    return path
+
+
+def _pixels(path: Path) -> np.ndarray:
+    with Image.open(path) as img:
+        return np.asarray(img.convert("RGBA"))
+
+
+@pytest.fixture
+def service(tmp_path: Path) -> TextureService:
+    return TextureService(workdir=tmp_path / "out")
+
+
+@pytest.fixture
+def sword_ref(tmp_path: Path) -> Path:
+    return _png(tmp_path / "refs" / "sword.png", synthetic_sword(256))
+
+
+@pytest.fixture
+def moss_ref(tmp_path: Path) -> Path:
+    return _png(tmp_path / "refs" / "moss.png", smooth_noise_block(MOSS, size=64))
+
+
+def _check_outputs(result: TextureResult, folder: Path, name: str, size: int = 16) -> None:
+    assert result.preview_paths == (folder / f"{name}_preview.png",)
+    for path in (*result.texture_paths, *result.preview_paths):
+        assert path.is_file()
+    for path in result.texture_paths:
+        assert _pixels(path).shape == (size, size, 4)
+    report = Report.model_validate_json((folder / f"{name}.report.json").read_text("utf-8"))
+    assert report.to_json() == result.report.to_json()
+    spec = TextureSpec.model_validate_json((folder / f"{name}.spec.json").read_text("utf-8"))
+    assert spec == result.report.spec
+
+
+# --------------------------------------------------------------------------- CA1
+
+
+def test_reference_item(service: TextureService, tmp_path: Path, sword_ref: Path) -> None:
+    result = service.generate(item_reference_spec(sword_ref))
+    folder = tmp_path / "out" / "ember_sword"
+    assert result.texture_paths == (folder / "ember_sword.png",)
+    _check_outputs(result, folder, "ember_sword")
+    assert result.report.metrics.silhouette_iou is not None
+
+
+def test_reference_block(service: TextureService, tmp_path: Path, moss_ref: Path) -> None:
+    result = service.generate(block_reference_spec(moss_ref))
+    folder = tmp_path / "out" / "mossy_block"
+    assert result.texture_paths == (folder / "mossy_block.png",)
+    _check_outputs(result, folder, "mossy_block")
+
+
+def test_describe_block_with_faces(service: TextureService, tmp_path: Path) -> None:
+    spec = block_spec(
+        name="ore_column",
+        faces={"top": {"generator": "stone"}, "side": {"generator": "ore"}},
+        size=32,
+    )
+    result = service.generate(spec)
+    folder = tmp_path / "out" / "ore_column"
+    assert result.texture_paths == (folder / "ore_column_top.png", folder / "ore_column_side.png")
+    _check_outputs(result, folder, "ore_column", size=32)
+
+
+def test_describe_item_is_not_available_yet(service: TextureService) -> None:
+    with pytest.raises(GenerationError, match="SPEC-006"):
+        service.generate(item_describe_spec())
+
+
+def test_missing_reference_names_the_stage(service: TextureService, tmp_path: Path) -> None:
+    with pytest.raises(GenerationError) as info:
+        service.generate(item_reference_spec(tmp_path / "nope.png"))
+    assert info.value.stage == "load_reference"
+    assert "reference image not found" in str(info.value)
+
+
+# --------------------------------------------------------------------------- CA2
+
+
+@pytest.mark.parametrize("kind", ["item", "block", "describe"])
+def test_spec_json_reproduces_the_texture(
+    kind: str,
+    tmp_path: Path,
+    sword_ref: Path,
+    moss_ref: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    relative = Path("refs") / (sword_ref.name if kind == "item" else moss_ref.name)
+    spec = {
+        "item": lambda: item_reference_spec(relative),
+        "block": lambda: block_reference_spec(relative),
+        "describe": block_spec,
+    }[kind]()
+    first = TextureService(workdir=tmp_path / "a").generate(spec)
+    folder = first.texture_paths[0].parent
+    saved = TextureSpec.model_validate_json((folder / f"{spec.name}.spec.json").read_text())
+
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    second = TextureService(workdir=tmp_path / "b").generate(saved)
+
+    for a, b in zip(first.texture_paths, second.texture_paths, strict=True):
+        assert a.read_bytes() == b.read_bytes()
+    assert first.report.to_json() == second.report.to_json()
+
+
+# --------------------------------------------------------------------------- CA4
+
+
+def test_patch_updates_texture_preview_and_report(service: TextureService) -> None:
+    result = service.generate(block_spec(faces={"all": {"generator": "stone"}}))
+    texture = result.texture_paths[0]
+    preview_before = result.preview_paths[0].read_bytes()
+    assert result.report.metrics.orphan_pixels == 0
+
+    patched = service.patch(texture, [PixelEdit(x=5, y=5, color=Color("#ff00ff"))])
+
+    assert tuple(_pixels(texture)[5, 5]) == (255, 0, 255, 255)
+    assert patched.texture_paths == result.texture_paths
+    assert patched.preview_paths[0].read_bytes() != preview_before
+    assert patched.report.metrics.orphan_pixels == 1
+    saved = Report.model_validate_json(texture.with_name("cyan_ore.report.json").read_text("utf-8"))
+    assert saved.to_json() == patched.report.to_json()
+
+
+def test_patch_one_face_keeps_the_others(service: TextureService) -> None:
+    spec = block_spec(faces={"top": {"generator": "stone"}, "side": {"generator": "stone"}})
+    top, side = service.generate(spec).texture_paths
+    side_before = side.read_bytes()
+    patched = service.patch(top, [PixelEdit(x=0, y=0, color="transparent")], spec=spec)
+    assert _pixels(top)[0, 0, 3] == 0
+    assert side.read_bytes() == side_before
+    assert patched.texture_paths == (top, side)
+
+
+def test_patch_without_sidecar_needs_a_spec(service: TextureService, tmp_path: Path) -> None:
+    lone = _png(tmp_path / "lone" / "thing.png", np.zeros((16, 16, 4), np.uint8))
+    with pytest.raises(SpecError, match=r"thing\.spec\.json"):
+        service.patch(lone, [PixelEdit(x=0, y=0, color="transparent")])
+
+
+def test_patch_rejects_a_file_of_another_spec(service: TextureService) -> None:
+    texture = service.generate(block_spec()).texture_paths[0]
+    other = block_spec(name="other_ore")
+    with pytest.raises(SpecError, match="other_ore"):
+        service.patch(texture, [], spec=other)
+
+
+def test_validate_reads_a_png(service: TextureService) -> None:
+    texture = service.generate(block_spec()).texture_paths[0]
+    report = service.validate(texture, TextureKind.BLOCK)
+    assert report.spec is None
+    assert report.metrics.tiling_score is not None
+
+
+def test_validate_missing_file(service: TextureService, tmp_path: Path) -> None:
+    with pytest.raises(SpecError, match="texture not found"):
+        service.validate(tmp_path / "missing.png", TextureKind.ITEM)
+
+
+# --------------------------------------------------------------------------- catalog and export
+
+
+def test_schema_generators_and_palettes(service: TextureService) -> None:
+    assert service.schema() == TextureSpec.json_schema()
+    generators = service.generators()
+    assert all(isinstance(g, GeneratorInfo) for g in generators)
+    assert {"stone", "ore"} <= {g.name for g in generators}
+    palettes = service.palettes()
+    assert all(isinstance(p, PaletteInfo) for p in palettes)
+    assert "vanilla_stone" in [p.name for p in palettes]
+    json.dumps([p.model_dump(mode="json") for p in palettes])
+
+
+def test_export_without_exporter(service: TextureService, tmp_path: Path) -> None:
+    result = service.generate(block_spec())
+    with pytest.raises(ExportError, match="SPEC-010"):
+        service.export(result, ExportSpec(modid="meumod", root=tmp_path))
+
+
+def test_export_delegates_to_the_exporter(tmp_path: Path) -> None:
+    class FakeExporter:
+        def __init__(self) -> None:
+            self.calls: list[tuple[TextureResult, ExportSpec]] = []
+
+        def export(self, result: TextureResult, export: ExportSpec) -> ExportResult:
+            self.calls.append((result, export))
+            return ExportResult(created=result.texture_paths)
+
+    exporter = FakeExporter()
+    service = TextureService(workdir=tmp_path / "out", exporter=exporter)
+    result = service.generate(block_spec())
+    target = ExportSpec(modid="meumod", root=tmp_path)
+    assert service.export(result, target).created == result.texture_paths
+    assert exporter.calls == [(result, target)]
+
+
+def test_rembg_is_registered() -> None:
+    from texture_gen.core.preprocess import list_removers  # noqa: PLC0415
+
+    assert "rembg" in list_removers()

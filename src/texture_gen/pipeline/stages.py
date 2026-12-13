@@ -1,0 +1,270 @@
+"""The pipeline stages: thin wrappers that call ``core`` with values from the context."""
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+import numpy as np
+
+from texture_gen.core.color import resolve_palette
+from texture_gen.core.color.quantize import ALPHA_THRESHOLD
+from texture_gen.core.downscale import get_downscaler
+from texture_gen.core.generators import run_generator
+from texture_gen.core.postprocess import (
+    OutlineMode,
+    apply_light,
+    clamp_palette,
+    make_seamless,
+    outline,
+    remove_orphans,
+)
+from texture_gen.core.preprocess import prepare_reference
+from texture_gen.core.preview import block_sheet, item_sheet
+from texture_gen.core.validation import ValidationContext, validate
+from texture_gen.domain.color import Palette
+from texture_gen.domain.report import Issue, Report
+from texture_gen.domain.spec import PostSpec, ReferenceSpec, TextureSpec
+from texture_gen.domain.types import Face, RGBAImage, Severity, TextureKind
+from texture_gen.errors import GenerationError, SpecError
+from texture_gen.pipeline.context import PipelineContext
+
+type ImageLoader = Callable[[Path], RGBAImage]
+"""Reads a reference image file (injected by the application: the pipeline does no I/O)."""
+
+_FACE_INDEX = {face: index for index, face in enumerate(Face)}
+_MAIN_FACES = (Face.ALL, Face.SIDE)
+_SEVERITY_ORDER = {Severity.ERROR: 0, Severity.WARNING: 1, Severity.INFO: 2}
+
+
+def ordered_faces[T](faces: Mapping[Face, T]) -> list[Face]:
+    """The faces present in ``faces``, in ``Face`` declaration order (all, top, bottom, ...)."""
+    return sorted(faces, key=_FACE_INDEX.__getitem__)
+
+
+def face_rng(seed: int, face: Face) -> np.random.Generator:
+    """Random generator of one block face, derived from ``(seed, face)``.
+
+    Adding or removing a face does not change the others.
+    """
+    return np.random.default_rng([seed, _FACE_INDEX[face]])
+
+
+def _reference(spec: TextureSpec) -> ReferenceSpec:
+    if spec.reference is None:
+        msg = "mode='reference' requires 'reference' with the image path"
+        raise SpecError(msg)
+    return spec.reference
+
+
+@dataclass(frozen=True)
+class LoadReference:
+    """Read the reference image into ``source``.
+
+    Attributes:
+        load_image: Reads an image file as RGBA.
+    """
+
+    load_image: ImageLoader
+    name: str = "load_reference"
+
+    def __call__(self, ctx: PipelineContext) -> PipelineContext:
+        """Load ``spec.reference.path``."""
+        return replace(ctx, source=self.load_image(_reference(ctx.spec).path))
+
+
+@dataclass(frozen=True)
+class Preprocess:
+    """Isolate the subject and make the reference square; items also keep its silhouette."""
+
+    name: str = "preprocess"
+
+    def __call__(self, ctx: PipelineContext) -> PipelineContext:
+        """Run ``prepare_reference`` with the kind rules of SPEC-003."""
+        spec = ctx.spec
+        prepared = prepare_reference(ctx.require_source(), _reference(spec), spec.kind)
+        mask = prepared[..., 3] >= ALPHA_THRESHOLD if spec.kind is TextureKind.ITEM else None
+        return replace(ctx, source=prepared, reference_mask=mask)
+
+
+@dataclass(frozen=True)
+class ResolvePalette:
+    """Build the palette: preset, accents, colors extracted from the reference, outline color."""
+
+    name: str = "resolve_palette"
+
+    def __call__(self, ctx: PipelineContext) -> PipelineContext:
+        """Resolve ``spec.palette`` (extraction uses the prepared reference)."""
+        spec = ctx.spec
+        palette = resolve_palette(spec.palette, ctx.source)
+        if spec.post.outline == "single" and spec.post.outline_color is not None:
+            palette = Palette(ramps=(*palette.ramps, (spec.post.outline_color,)))
+        return replace(ctx, palette=palette)
+
+
+@dataclass(frozen=True)
+class Downscale:
+    """Reduce the prepared reference to the texture size (face ``all``)."""
+
+    name: str = "downscale"
+
+    def __call__(self, ctx: PipelineContext) -> PipelineContext:
+        """Run the downscaler named by the resolved ``downscale.method``."""
+        downscaler = get_downscaler(ctx.spec.downscale.method)
+        img = downscaler(ctx.require_source(), ctx.spec.size, ctx.require_palette())
+        return replace(ctx, faces={Face.ALL: img})
+
+
+@dataclass(frozen=True)
+class Generate:
+    """Run the procedural generator of every declared block face."""
+
+    name: str = "generate"
+
+    def __call__(self, ctx: PipelineContext) -> PipelineContext:
+        """Generate each face of ``spec.faces`` with its own rng (see :func:`face_rng`)."""
+        spec, palette = ctx.spec, ctx.require_palette()
+        faces = {
+            face: run_generator(
+                spec.faces[face].generator,
+                spec.size,
+                palette,
+                spec.faces[face].params,
+                face_rng(spec.seed, face),
+            )
+            for face in ordered_faces(spec.faces)
+        }
+        return replace(ctx, faces=faces)
+
+
+@dataclass(frozen=True)
+class RasterizeShape:
+    """Draw an item from its shape (SPEC-006, not available yet)."""
+
+    name: str = "rasterize_shape"
+
+    def __call__(self, ctx: PipelineContext) -> PipelineContext:
+        """Always fails until SPEC-006 adds the shape rasterizer.
+
+        Raises:
+            SpecError: Always, with what to do instead.
+        """
+        msg = (
+            "item shapes are not available yet (SPEC-006): for items use mode='reference' "
+            "with a reference image"
+        )
+        raise SpecError(msg)
+
+
+def _outline_mode(post: PostSpec) -> OutlineMode:
+    match post.outline:
+        case "none" | "darken_base" | "single":
+            return post.outline
+        case _:
+            msg = "post.outline is still 'auto': run resolve_spec before the pipeline"
+            raise GenerationError(msg)
+
+
+@dataclass(frozen=True)
+class PostProcess:
+    """Give the Minecraft look (SPEC-007), in the default order.
+
+    ``remove_orphans → outline → apply_light → make_seamless → clamp_palette``; each step
+    follows the ``PostSpec`` and the flags below. Blocks with ``tiling='seamless'`` wrap around.
+
+    Attributes:
+        light: Run ``apply_light`` (off for generated blocks: generators already shade).
+        seamless: Run ``make_seamless('wrap_blend')`` when the spec asks for seamless tiling.
+    """
+
+    light: bool = True
+    seamless: bool = False
+    name: str = "post_process"
+
+    def _process(self, img: RGBAImage, spec: TextureSpec, palette: Palette) -> RGBAImage:
+        post = spec.post
+        tiles = spec.kind is TextureKind.BLOCK and post.tiling == "seamless"
+        if post.remove_orphans:
+            img = remove_orphans(img, wrap=tiles)
+        mode = _outline_mode(post)
+        if mode != "none":
+            img = outline(img, mode, palette, post.outline_color)
+        if self.light:
+            img = apply_light(img, palette, post.light_direction, wrap=tiles)
+        if self.seamless and tiles:
+            img = make_seamless(img, "wrap_blend", palette)
+        if post.clamp:
+            img = clamp_palette(img, palette)
+        return img
+
+    def __call__(self, ctx: PipelineContext) -> PipelineContext:
+        """Post-process every face."""
+        palette, faces = ctx.require_palette(), ctx.require_faces()
+        processed = {face: self._process(img, ctx.spec, palette) for face, img in faces.items()}
+        return replace(ctx, faces=processed)
+
+
+def _main_face[T](faces: Mapping[Face, T]) -> Face:
+    for face in _MAIN_FACES:
+        if face in faces:
+            return face
+    return ordered_faces(faces)[0]
+
+
+def _issue_order(issue: Issue) -> tuple[int, str]:
+    return _SEVERITY_ORDER[issue.severity], issue.code
+
+
+def merge_reports(reports: Mapping[Face, Report], spec: TextureSpec | None) -> Report:
+    """One report for every face of a texture.
+
+    Metrics come from the main face (``all``, else ``side``, else the first); issues from every
+    face, sorted by severity then code. With more than one face, each message starts with
+    ``face '<face>': ``.
+
+    Args:
+        reports: Report per face (at least one).
+        spec: The spec to keep in the report.
+
+    Returns:
+        The merged report.
+    """
+    prefix = len(reports) > 1
+    issues = [
+        issue.model_copy(update={"message": f"face '{face}': {issue.message}"}) if prefix else issue
+        for face in ordered_faces(reports)
+        for issue in reports[face].issues
+    ]
+    return Report(
+        metrics=reports[_main_face(reports)].metrics,
+        issues=tuple(sorted(issues, key=_issue_order)),
+        spec=spec,
+    )
+
+
+@dataclass(frozen=True)
+class Validate:
+    """Measure every face and run the validation rules (SPEC-008)."""
+
+    name: str = "validate"
+
+    def __call__(self, ctx: PipelineContext) -> PipelineContext:
+        """Validate each face and merge the results (see :func:`merge_reports`)."""
+        vctx = ValidationContext.from_spec(ctx.spec, ctx.palette, ctx.reference_mask)
+        reports = {face: validate(img, vctx) for face, img in ctx.require_faces().items()}
+        return replace(ctx, report=merge_reports(reports, ctx.spec))
+
+
+@dataclass(frozen=True)
+class RenderPreview:
+    """Compose the preview sheet (SPEC-009): item sheet or block sheet."""
+
+    name: str = "render_preview"
+
+    def __call__(self, ctx: PipelineContext) -> PipelineContext:
+        """Render the sheet with the resolved palette."""
+        faces = ctx.require_faces()
+        if ctx.spec.kind is TextureKind.ITEM:
+            sheet = item_sheet(faces[_main_face(faces)], ctx.palette)
+        else:
+            sheet = block_sheet(faces, ctx.palette)
+        return replace(ctx, preview=sheet)

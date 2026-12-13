@@ -180,7 +180,9 @@ class TextureSpec(DomainModel):
         default=16, description="Texture size in pixels (square). 16 is the vanilla size."
     )
     seed: int = Field(
-        default=0, description="Random seed. The same spec and seed give the same texture."
+        default=0,
+        ge=0,
+        description="Random seed (>= 0). The same spec and seed give the same texture.",
     )
     mode: Mode = Field(
         description="'describe': procedural generation; 'reference': convert an image."

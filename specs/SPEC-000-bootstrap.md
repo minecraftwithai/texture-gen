@@ -38,7 +38,7 @@ Repositório instalável com `uv sync`, com as ferramentas de qualidade configur
 |---|---|
 | `domain` | stdlib, pydantic, numpy (só tipos) |
 | `core` | `domain`, numpy, scipy, PIL |
-| `pipeline` | `core`, `domain` |
+| `pipeline` | `core`, `domain`, numpy (desde a SPEC-011) |
 | `application` | `pipeline`, `core`, `domain`, `infra` |
 | `infra` | `domain`, PIL, stdlib |
 | `adapters.*` | `application`, `domain`, `errors` (**não** importa `core` nem `pipeline`) |
