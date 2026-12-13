@@ -4,6 +4,7 @@ Holds no image logic and imports nothing from other project layers except `error
 """
 
 from texture_gen.domain.color import Color, Palette, PaletteSpec, Ramp, RampSpec
+from texture_gen.domain.generators import OreParams, StoneParams
 from texture_gen.domain.patch import PixelEdit
 from texture_gen.domain.report import Issue, Metrics, Report, TextureResult
 from texture_gen.domain.spec import (
@@ -27,6 +28,7 @@ __all__ = [
     "LightDirection",
     "Metrics",
     "Mode",
+    "OreParams",
     "Palette",
     "PaletteSpec",
     "PixelEdit",
@@ -38,6 +40,7 @@ __all__ = [
     "Report",
     "Severity",
     "ShapeSpec",
+    "StoneParams",
     "TextureKind",
     "TextureResult",
     "TextureSpec",
