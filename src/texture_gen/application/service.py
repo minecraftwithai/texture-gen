@@ -4,6 +4,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from pydantic import ValidationError
+
 from texture_gen.application.layout import TextureFiles, sidecar_candidates, spec_json
 from texture_gen.application.ports import Exporter
 from texture_gen.core.color.presets import get_preset, list_presets
@@ -94,6 +96,42 @@ class TextureService:
         ctx = build_pipeline(resolved, load_image=load_image).run(start_context(resolved))
         files = TextureFiles(self._workdir / resolved.name, resolved.name)
         return self._write(files, resolved, ctx, files.faces(resolved))
+
+    def convert(
+        self, image: Path, kind: TextureKind, name: str, size: int = 16, max_colors: int = 6
+    ) -> TextureResult:
+        """Turn a reference image into a texture with the default rules (a shortcut of generate).
+
+        Builds a ``mode='reference'`` spec whose palette is extracted from the image.
+
+        Args:
+            image: The reference image.
+            kind: Item or block.
+            name: Texture name, snake_case.
+            size: Texture size: 16, 32 or 64.
+            max_colors: Colors extracted from the image (2-64).
+
+        Returns:
+            Same as :meth:`generate`.
+
+        Raises:
+            SpecError: An argument is invalid (the message names it).
+            GenerationError: A pipeline stage failed.
+        """
+        data = {
+            "name": name,
+            "kind": kind,
+            "size": size,
+            "mode": "reference",
+            "reference": {"path": Path(image)},
+            "palette": {"extract": True, "max_colors": max_colors},
+        }
+        try:
+            spec = TextureSpec.model_validate(data)
+        except ValidationError as exc:
+            msg = f"invalid convert arguments: {' '.join(str(exc).split())}"
+            raise SpecError(msg) from exc
+        return self.generate(spec)
 
     def patch(
         self, texture: Path, edits: list[PixelEdit], spec: TextureSpec | None = None
