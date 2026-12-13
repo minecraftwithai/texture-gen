@@ -24,29 +24,42 @@ from texture_gen.domain.patch import PixelEdit
 from texture_gen.domain.report import TextureResult
 from texture_gen.domain.spec import TextureSpec
 from texture_gen.domain.types import TextureKind
+from texture_gen.domain.vanilla import VanillaTextureInfo
 from texture_gen.errors import TextureGenError
 
 SERVER_NAME = "texture-gen"
 
 INSTRUCTIONS = """\
-Makes Minecraft (Java) textures: you describe them as a TextureSpec, the tool draws them.
+Makes Minecraft (Java) textures that look like part of the game: you write a TextureSpec, the
+tool draws it and returns a preview sheet you can see.
 
-Flow:
-1. get_spec_schema, list_generators and list_palettes show what a spec may contain.
-2. Blocks: generate_texture with mode='describe' and faces (e.g. generator 'ore' on a
-   'vanilla_stone' preset plus an accent ramp). Items: convert_image on a reference picture
-   (plain background), or generate_texture with mode='reference'.
-3. Look at the returned preview sheet and read the report issues and their hints.
-4. Fix it: change the spec and generate again (same seed = same texture), or patch_texture to
-   edit single pixels. At most ~3 rounds before showing the user.
-5. The PNGs are in the work dir (texture_paths); copy them into assets/<modid>/textures/.
+Default for mod content: start from the closest VANILLA texture of the user's game and recolor it
+(mode='vanilla'). The drawing stays exactly the vanilla one, only the colors change:
+- ore: texture 'block/<x>_ore' (e.g. block/diamond_ore) with base 'block/stone' (or
+  'block/deepslate_<x>_ore' with base 'block/deepslate'), recolor [{"to": "<ore color>"}];
+- tool or weapon: 'item/diamond_<tool>' with recolor [{"source": "<blade color>", "to": ...}]
+  (take the source color from get_vanilla_texture, so the handle keeps its color);
+- gem or ingot: 'item/diamond', 'item/emerald', 'item/iron_ingot', ...
+Find names with list_vanilla_textures and look at one with get_vanilla_texture. If the game is not
+found, ask the user before calling download_minecraft (official client from Mojang, ~40 MB).
 
-Style: 16x16, light from the top left, 3 to 5 shades per material with a hue shift, item outline
-darker than the base color (never pure black), no orphan pixels, readable silhouette, blocks
-that tile.
+If the request is vague, follow the images the user sent and the vanilla style. Make a texture
+from scratch (mode='describe' generators, or mode='reference' from a picture with convert_image)
+only when the user asks for it.
+
+Flow: pick the vanilla base -> generate_texture -> look at the preview (the last row compares
+VANILLA and NEW) and read the report -> adjust the spec (same spec = same texture) or
+patch_texture single pixels; at most ~3 rounds before showing the user. The PNGs are in the work
+dir (texture_paths); copy them into assets/<modid>/textures/.
+
+Style when drawing from scratch: 16x16, light from the top left, 3 to 5 shades per material with
+a hue shift, item outline darker than the base color (never pure black), no orphan pixels,
+readable silhouette, blocks that tile.
 """
 
 type Size = Literal[16, 32, 64]
+MAX_LISTED_TEXTURES = 300
+"""Most texture names returned by list_vanilla_textures (the count says how many matched)."""
 
 
 @contextmanager
@@ -78,6 +91,18 @@ def _with_preview(result: TextureResult) -> CallToolResult:
     return CallToolResult(
         content=[
             TextContent(type="text", text=_summary(result)),
+            ImageContent(type="image", data=image, mime_type="image/png"),
+        ]
+    )
+
+
+def _vanilla_result(info: VanillaTextureInfo) -> CallToolResult:
+    summary = info.model_dump(mode="json", exclude={"preview_path"})
+    summary["colors"] = [{"color": c["color"], "pixels": c["pixels"]} for c in summary["colors"]]
+    image = base64.b64encode(info.preview_path.read_bytes()).decode("ascii")
+    return CallToolResult(
+        content=[
+            TextContent(type="text", text=json.dumps(summary, ensure_ascii=False)),
             ImageContent(type="image", data=image, mime_type="image/png"),
         ]
     )
@@ -162,6 +187,54 @@ def build_server(
         data: dict[str, Any] = json.loads(report.to_json())
         return data
 
+    @server.tool()
+    def list_vanilla_textures(
+        contains: Annotated[
+            str, Field(description="Part of the name, e.g. 'ore' or 'sword'. Empty: all.")
+        ] = "",
+        kind: Annotated[
+            Literal["block", "item"] | None, Field(description="Only blocks or only items.")
+        ] = None,
+        version: Annotated[
+            str | None, Field(description="Minecraft version; null: newest installed release.")
+        ] = None,
+    ) -> dict[str, Any]:
+        """Search the vanilla textures of the user's Minecraft (names like 'block/diamond_ore')."""
+        with _tool_errors():
+            listing = service.vanilla_textures(contains, kind, version)
+        return {
+            "version": listing.version,
+            "count": len(listing.textures),
+            "textures": list(listing.textures[:MAX_LISTED_TEXTURES]),
+        }
+
+    @server.tool(structured_output=False)
+    def get_vanilla_texture(
+        texture: Annotated[str, Field(description="Texture name, e.g. 'item/diamond_sword'.")],
+        version: Annotated[
+            str | None, Field(description="Minecraft version; null: newest installed release.")
+        ] = None,
+    ) -> CallToolResult:
+        """Show a vanilla texture: its colors (most used first, for 'source') and a preview."""
+        with _tool_errors():
+            return _vanilla_result(service.vanilla_texture(texture, version))
+
+    @server.tool()
+    def download_minecraft(
+        version: Annotated[
+            str | None, Field(description="Minecraft version; null: latest release.")
+        ] = None,
+    ) -> dict[str, Any]:
+        """Download the official Minecraft client (.jar, about 40 MB) from Mojang to a local cache.
+
+        Only needed when the user's game has no client jar for that version. Ask the user before
+        calling it. Nothing is downloaded if the version is already on disk.
+        """
+        with _tool_errors():
+            result = service.download_minecraft(version)
+        data: dict[str, Any] = result.model_dump(mode="json")
+        return data
+
     return server
 
 
@@ -176,7 +249,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         description=(
             "texture-gen MCP server (stdio), for Claude Desktop or Claude Code. "
             "Environment: TEXGEN_WORKDIR (output folder, default ~/texture-gen-out) and "
-            "TEXGEN_ALLOWED_DIRS (readable folders, separated by ':' or ';' on Windows)."
+            "TEXGEN_ALLOWED_DIRS (readable folders, separated by ':' or ';' on Windows), "
+            "TEXGEN_MINECRAFT_DIR (the game folder) and TEXGEN_CACHE_DIR (downloaded clients)."
         ),
     )
     parser.parse_args(argv)

@@ -19,9 +19,18 @@ from texture_gen.domain.spec import (
     TextureSpec,
 )
 from texture_gen.domain.types import Face, LightDirection, Mode, RGBAImage, Severity, TextureKind
+from texture_gen.domain.vanilla import (
+    ColorCount,
+    RecolorSpec,
+    VanillaDownload,
+    VanillaSpec,
+    VanillaTextureInfo,
+    VanillaTextureList,
+)
 
 __all__ = [
     "Color",
+    "ColorCount",
     "DownscaleSpec",
     "ExportResult",
     "ExportSpec",
@@ -41,6 +50,7 @@ __all__ = [
     "RGBAImage",
     "Ramp",
     "RampSpec",
+    "RecolorSpec",
     "ReferenceSpec",
     "Report",
     "Severity",
@@ -49,4 +59,8 @@ __all__ = [
     "TextureKind",
     "TextureResult",
     "TextureSpec",
+    "VanillaDownload",
+    "VanillaSpec",
+    "VanillaTextureInfo",
+    "VanillaTextureList",
 ]

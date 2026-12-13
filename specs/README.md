@@ -25,6 +25,7 @@ Arquitetura geral: [`../PLAN.md`](../PLAN.md).
 | [013](SPEC-013-mcp-server.md) | MCP server | 5 | 011 | ✅ | Review |
 | [014](SPEC-014-claude-skill.md) | Skill do Claude | 5 | 012 | — | Todo |
 | [015](SPEC-015-docs.md) | Documentação MkDocs | 6 | 000 | — | Todo |
+| [016](SPEC-016-vanilla-base.md) | Base vanilla (recolorir texturas do jogo) | 3 | 002, 009, 011, 013 | — | In progress |
 
 Status possíveis: `Todo` → `In progress` → `Review` → `Done` (ou `Blocked`, com motivo).
 

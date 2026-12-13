@@ -13,6 +13,7 @@ from pydantic import Field, ValidationInfo, field_validator, model_validator
 from texture_gen.domain.base import DomainModel
 from texture_gen.domain.color import SNAKE_CASE, Color, PaletteSpec
 from texture_gen.domain.types import Face, LightDirection, Mode, TextureKind
+from texture_gen.domain.vanilla import VanillaSpec
 
 MODID_PATTERN = r"^[a-z0-9_.-]+$"
 _FACE_COVERAGE = frozenset({Face.TOP, Face.SIDE})
@@ -166,8 +167,8 @@ class ExportSpec(DomainModel):
 class TextureSpec(DomainModel):
     """Specification of one Minecraft texture: what to make and how.
 
-    Rules: mode='reference' needs 'reference'. mode='describe' needs 'faces' for blocks and
-    'shape' for items.
+    Rules: mode='reference' needs 'reference'; mode='vanilla' needs 'vanilla'. mode='describe'
+    needs 'faces' for blocks and 'shape' for items.
     """
 
     name: str = Field(
@@ -185,12 +186,22 @@ class TextureSpec(DomainModel):
         description="Random seed (>= 0). The same spec and seed give the same texture.",
     )
     mode: Mode = Field(
-        description="'describe': procedural generation; 'reference': convert an image."
+        description=(
+            "'describe': procedural generation; 'reference': convert an image; 'vanilla': "
+            "recolor a texture of the installed Minecraft (best for mod content)."
+        )
     )
     reference: ReferenceSpec | None = Field(
         default=None,
         validate_default=True,
         description="Reference image. Required when mode='reference', not allowed otherwise.",
+    )
+    vanilla: VanillaSpec | None = Field(
+        default=None,
+        validate_default=True,
+        description=(
+            "Vanilla texture to recolor. Required when mode='vanilla', not allowed otherwise."
+        ),
     )
     downscale: DownscaleSpec = Field(
         default_factory=DownscaleSpec, description="Downscaling of the reference image."
@@ -227,8 +238,25 @@ class TextureSpec(DomainModel):
                 "e.g. {'path': 'refs/sword.png'}"
             )
             raise ValueError(msg)
-        if mode is Mode.DESCRIBE and value is not None:
+        if mode is not Mode.REFERENCE and value is not None:
             msg = "'reference' is only used with mode='reference'; remove it or change the mode"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("vanilla")
+    @classmethod
+    def _vanilla_matches_mode(
+        cls, value: VanillaSpec | None, info: ValidationInfo
+    ) -> VanillaSpec | None:
+        mode = info.data.get("mode")
+        if mode is Mode.VANILLA and value is None:
+            msg = (
+                "mode='vanilla' requires 'vanilla', e.g. {'texture': 'block/diamond_ore', "
+                "'base': 'block/stone', 'recolor': [{'to': '#d01c3a'}]}"
+            )
+            raise ValueError(msg)
+        if mode is not Mode.VANILLA and value is not None:
+            msg = "'vanilla' is only used with mode='vanilla'; remove it or change the mode"
             raise ValueError(msg)
         return value
 
@@ -241,7 +269,7 @@ class TextureSpec(DomainModel):
         if value and kind is TextureKind.ITEM:
             msg = "'faces' is only for kind='block'; describe items with 'shape'"
             raise ValueError(msg)
-        if value and mode is Mode.REFERENCE:
+        if value and mode is not Mode.DESCRIBE:
             msg = "'faces' is only used with mode='describe'; remove it or change the mode"
             raise ValueError(msg)
         if kind is TextureKind.BLOCK and mode is Mode.DESCRIBE:
@@ -265,7 +293,7 @@ class TextureSpec(DomainModel):
         if value is not None and kind is TextureKind.BLOCK:
             msg = "'shape' is only for kind='item'; describe blocks with 'faces'"
             raise ValueError(msg)
-        if value is not None and mode is Mode.REFERENCE:
+        if value is not None and mode is not Mode.DESCRIBE:
             msg = "'shape' is only used with mode='describe'; remove it or change the mode"
             raise ValueError(msg)
         if value is None and kind is TextureKind.ITEM and mode is Mode.DESCRIBE:

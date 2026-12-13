@@ -18,6 +18,10 @@ class ReferenceImageError(TextureGenError):
     """The reference image cannot be read or used (missing, unsupported, unusable content)."""
 
 
+class VanillaError(ReferenceImageError):
+    """The user's Minecraft install, a vanilla texture or the client download is unavailable."""
+
+
 class GenerationError(TextureGenError):
     """A generation step failed to produce a valid texture.
 

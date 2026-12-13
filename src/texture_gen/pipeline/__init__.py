@@ -9,7 +9,7 @@ from texture_gen.pipeline.context import PipelineContext, start_context
 from texture_gen.pipeline.pipeline import Pipeline
 from texture_gen.pipeline.resolve import DEFAULT_EXTRACT_COLORS, resolve_spec
 from texture_gen.pipeline.stage import Stage
-from texture_gen.pipeline.stages import ImageLoader, merge_reports, ordered_faces
+from texture_gen.pipeline.stages import ImageLoader, VanillaLoader, merge_reports, ordered_faces
 
 __all__ = [
     "DEFAULT_EXTRACT_COLORS",
@@ -17,6 +17,7 @@ __all__ = [
     "Pipeline",
     "PipelineContext",
     "Stage",
+    "VanillaLoader",
     "build_pipeline",
     "build_review_pipeline",
     "merge_reports",

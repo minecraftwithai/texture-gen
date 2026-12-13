@@ -180,6 +180,21 @@ Tools do servidor:
 | `convert_image` | atalho: imagem de referência → textura, com paleta extraída |
 | `patch_texture` | edita pixels de uma textura e refaz o report e a prévia |
 | `validate_texture` | mede um PNG e lista os problemas |
+| `list_vanilla_textures` | busca texturas do **seu** Minecraft (`block/diamond_ore`, `item/diamond_sword`…) |
+| `get_vanilla_texture` | mostra uma textura vanilla: cores (para recolorir) e prévia |
+| `download_minecraft` | baixa o client oficial da Mojang para um cache local (o Claude pergunta antes) |
+
+**Base vanilla (padrão para conteúdo de mod).** Para o bloco parecer parte do jogo, o Claude parte da textura vanilla
+mais próxima e troca só as cores (`mode: "vanilla"`). Exemplo, minério de rubi:
+
+```json
+{"name": "ruby_ore", "kind": "block", "mode": "vanilla",
+ "vanilla": {"texture": "block/diamond_ore", "base": "block/stone", "recolor": [{"to": "#d01c3a"}]}}
+```
+
+As texturas vanilla são da Mojang: a ferramenta **não as distribui**, só lê o client `.jar` do Minecraft instalado na
+sua máquina (`%APPDATA%\.minecraft` no Windows; mude com `TEXGEN_MINECRAFT_DIR`). Se a versão ainda não foi aberta no
+launcher, `download_minecraft` baixa o client oficial para `TEXGEN_CACHE_DIR` (padrão `%LOCALAPPDATA%\texture-gen`).
 
 A exportação para o mod (`export_texture`) chega com a SPEC-010; até lá, copie os PNGs da pasta de saída para
 `assets/<modid>/textures/`.

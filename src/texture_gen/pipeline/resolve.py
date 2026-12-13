@@ -2,7 +2,7 @@
 
 from texture_gen.core.downscale import default_method, list_downscalers
 from texture_gen.domain.spec import DownscaleSpec, TextureSpec
-from texture_gen.domain.types import TextureKind
+from texture_gen.domain.types import Mode, TextureKind
 from texture_gen.errors import SpecError
 
 DEFAULT_EXTRACT_COLORS = {TextureKind.ITEM: 6, TextureKind.BLOCK: 8}
@@ -28,11 +28,20 @@ def _downscale(spec: TextureSpec) -> DownscaleSpec:
     return spec.downscale.model_copy(update={"method": _downscale_method(spec)})
 
 
+def _outline(spec: TextureSpec) -> str:
+    if spec.mode is Mode.VANILLA:
+        return "none"
+    if spec.post.outline == _AUTO:
+        return "darken_base" if spec.kind is TextureKind.ITEM else "none"
+    return spec.post.outline
+
+
 def resolve_spec(spec: TextureSpec) -> TextureSpec:
     """Return ``spec`` with the defaults that depend on the texture kind made explicit.
 
     ``post.tiling``: seamless for blocks, none for items. ``post.outline``: darken_base for items,
-    none for blocks. ``downscale.method``: edge_aware for items (mode without
+    none for blocks (always none for mode='vanilla', which keeps the drawing).
+    ``downscale.method``: edge_aware for items (mode without
     ``preserve_edges``), box for blocks. ``palette.max_colors`` with ``extract``: 6 for items, 8
     for blocks. ``reference.path`` becomes absolute. Applying it twice changes nothing.
 
@@ -50,9 +59,7 @@ def resolve_spec(spec: TextureSpec) -> TextureSpec:
     post = post.model_copy(
         update={
             "tiling": ("none" if is_item else "seamless") if post.tiling == _AUTO else post.tiling,
-            "outline": ("darken_base" if is_item else "none")
-            if post.outline == _AUTO
-            else post.outline,
+            "outline": _outline(spec),
         }
     )
     palette = spec.palette

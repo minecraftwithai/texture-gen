@@ -9,12 +9,16 @@ from texture_gen.pipeline.stages import (
     Generate,
     ImageLoader,
     LoadReference,
+    LoadVanilla,
     PostProcess,
     Preprocess,
     RasterizeShape,
+    Recolor,
     RenderPreview,
     ResolvePalette,
     Validate,
+    VanillaLoader,
+    no_vanilla,
 )
 
 
@@ -28,21 +32,27 @@ def _palette(spec: TextureSpec, load_image: ImageLoader) -> tuple[Stage, ...]:
     return (ResolvePalette(),)
 
 
-def build_pipeline(spec: TextureSpec, *, load_image: ImageLoader) -> Pipeline:
+def build_pipeline(
+    spec: TextureSpec, *, load_image: ImageLoader, load_vanilla: VanillaLoader = no_vanilla
+) -> Pipeline:
     """The pipeline that makes the texture of ``spec``.
 
     - reference+item: load → preprocess → palette → downscale → post → validate → preview
     - reference+block: same, and post makes it seamless
     - describe+block: palette → generate (per face) → post (orphans, clamp) → validate → preview
     - describe+item: palette → rasterize shape → post → validate → preview
+    - vanilla (item or block): load vanilla → recolor → validate → preview (no palette, no post)
 
     Args:
         spec: The resolved spec (see :func:`resolve_spec`).
         load_image: Reads the reference image (I/O stays in the application).
+        load_vanilla: Reads vanilla textures (mode='vanilla').
 
     Returns:
         The pipeline; run it on :func:`start_context`.
     """
+    if spec.mode is Mode.VANILLA:
+        return Pipeline((LoadVanilla(load_vanilla), Recolor(), *_review()))
     make: tuple[Stage, ...]
     match spec.mode, spec.kind:
         case Mode.REFERENCE, TextureKind.ITEM:
@@ -56,14 +66,22 @@ def build_pipeline(spec: TextureSpec, *, load_image: ImageLoader) -> Pipeline:
     return Pipeline((*_palette(spec, load_image), *make, *_review()))
 
 
-def build_review_pipeline(spec: TextureSpec, *, load_image: ImageLoader) -> Pipeline:
+def build_review_pipeline(
+    spec: TextureSpec, *, load_image: ImageLoader, load_vanilla: VanillaLoader = no_vanilla
+) -> Pipeline:
     """Re-check faces that already exist (after a patch): palette → validate → preview.
+
+    In mode='vanilla' the palette step becomes loading the vanilla texture (for the
+    before/after row).
 
     Args:
         spec: The resolved spec of the texture.
         load_image: Reads the reference image, when the palette is extracted from it.
+        load_vanilla: Reads vanilla textures (mode='vanilla').
 
     Returns:
         The pipeline; run it on a context whose ``faces`` are set.
     """
+    if spec.mode is Mode.VANILLA:
+        return Pipeline((LoadVanilla(load_vanilla), *_review()))
     return Pipeline((*_palette(spec, load_image), *_review()))
