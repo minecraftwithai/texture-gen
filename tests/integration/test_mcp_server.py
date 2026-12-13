@@ -29,6 +29,9 @@ TOOLS = {
     "convert_image",
     "patch_texture",
     "validate_texture",
+    "list_vanilla_textures",
+    "get_vanilla_texture",
+    "download_minecraft",
 }
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 ORE: dict[str, Any] = {
@@ -201,3 +204,68 @@ async def test_paths_outside_the_allowed_dirs_are_refused(
     for result in calls:
         assert result.is_error
         assert "not allowed" in _text(result)
+
+
+# --------------------------------------------------------------------------- vanilla (SPEC-016)
+
+
+@pytest.fixture
+def vanilla_server(tmp_path: Path, dirs: tuple[Path, Path]) -> MCPServer:
+    from helpers.vanilla import install  # noqa: PLC0415
+    from texture_gen.infra.vanilla import VanillaLibrary  # noqa: PLC0415
+
+    data = install(tmp_path / ".minecraft", "1.0", "2020-01-01T00:00:00+00:00")
+    install(tmp_path / ".minecraft", "2.0", "2021-01-01T00:00:00+00:00", jar=False, data=data)
+    library = VanillaLibrary(tmp_path / ".minecraft", tmp_path / "cache", fetch=lambda url: data)
+    work, home = dirs
+    service = TextureService(work, vanilla=library)
+    return build_server(service, PathPolicy(workdir=work, allowed=(work, home)))
+
+
+async def test_vanilla_tools(vanilla_server: MCPServer) -> None:
+    async with Client(vanilla_server) as client:
+        tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+        assert {"list_vanilla_textures", "get_vanilla_texture", "download_minecraft"} <= set(tools)
+        assert "Ask the user" in (tools["download_minecraft"].description or "")
+        assert client.instructions is not None
+        assert "vanilla" in client.instructions
+
+        listing = json.loads(
+            _text(await client.call_tool("list_vanilla_textures", {"contains": "sword"}))
+        )
+        assert listing == {"version": "1.0", "count": 1, "textures": ["item/diamond_sword"]}
+
+        texture = await client.call_tool("get_vanilla_texture", {"texture": "block/diamond_ore"})
+        assert not texture.is_error, _text(texture)
+        _, image = texture.content
+        assert isinstance(image, ImageContent)
+        assert json.loads(_text(texture))["colors"]
+
+        made = await client.call_tool(
+            "generate_texture",
+            {
+                "spec": {
+                    "name": "ruby_ore",
+                    "kind": "block",
+                    "mode": "vanilla",
+                    "vanilla": {
+                        "texture": "block/diamond_ore",
+                        "base": "block/stone",
+                        "recolor": [{"to": "#d01c3a"}],
+                    },
+                }
+            },
+        )
+        _check_preview(made)
+
+        downloaded = json.loads(
+            _text(await client.call_tool("download_minecraft", {"version": "2.0"}))
+        )
+        assert downloaded["version"] == "2.0"
+
+
+async def test_missing_vanilla_texture_is_a_tool_error(vanilla_server: MCPServer) -> None:
+    async with Client(vanilla_server) as client:
+        result = await client.call_tool("get_vanilla_texture", {"texture": "block/ruby_ore"})
+    assert result.is_error
+    assert "list_vanilla_textures" in _text(result)
