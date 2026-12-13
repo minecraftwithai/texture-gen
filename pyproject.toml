@@ -54,6 +54,8 @@ extend-exclude = ["*.md"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "N", "RUF", "PTH", "NPY", "PL", "D"]
+# "×" is drawn on purpose in preview labels ("TILE 3×3") and the bitmap font (SPEC-009).
+allowed-confusables = ["×"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
