@@ -1,0 +1,203 @@
+"""``texgen-mcp`` through the MCP client (SPEC-013: CA1 to CA4)."""
+
+import base64
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+from mcp import Client
+from mcp.client.stdio import StdioServerParameters
+from mcp.server.mcpserver import MCPServer
+from mcp.types import CallToolResult, ImageContent, TextContent
+from PIL import Image
+
+from fixtures.images import synthetic_sword
+from texture_gen.adapters.mcp.paths import PathPolicy
+from texture_gen.adapters.mcp.server import build_server
+from texture_gen.application import TextureService
+
+pytestmark = pytest.mark.anyio
+
+TOOLS = {
+    "get_spec_schema",
+    "list_generators",
+    "list_palettes",
+    "generate_texture",
+    "convert_image",
+    "patch_texture",
+    "validate_texture",
+}
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+ORE: dict[str, Any] = {
+    "name": "cyan_ore",
+    "kind": "block",
+    "mode": "describe",
+    "seed": 42,
+    "palette": {"preset": "vanilla_stone", "accents": [{"base": "#3fd4c8"}]},
+    "faces": {"all": {"generator": "ore"}},
+}
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
+
+
+@pytest.fixture
+def dirs(tmp_path: Path) -> tuple[Path, Path]:
+    work, home = tmp_path / "work", tmp_path / "home"
+    work.mkdir()
+    home.mkdir()
+    return work, home
+
+
+@pytest.fixture
+def server(dirs: tuple[Path, Path]) -> MCPServer:
+    work, home = dirs
+    return build_server(TextureService(work), PathPolicy(workdir=work, allowed=(work, home)))
+
+
+@pytest.fixture
+def sword(dirs: tuple[Path, Path]) -> Path:
+    path = dirs[1] / "refs" / "sword.png"
+    path.parent.mkdir()
+    Image.fromarray(synthetic_sword(256)).save(path)
+    return path
+
+
+def _text(result: CallToolResult) -> str:
+    block = result.content[0]
+    assert isinstance(block, TextContent)
+    return block.text
+
+
+def _check_preview(result: CallToolResult) -> dict[str, Any]:
+    assert not result.is_error, _text(result)
+    text, image = result.content
+    assert isinstance(text, TextContent)
+    assert isinstance(image, ImageContent)
+    assert image.mime_type == "image/png"
+    assert base64.b64decode(image.data).startswith(PNG_SIGNATURE)
+    summary: dict[str, Any] = json.loads(text.text)
+    assert set(summary) == {"passed", "metrics", "issues", "texture_paths", "preview_path"}
+    return summary
+
+
+# --------------------------------------------------------------------------- CA1
+
+
+async def test_lists_the_tools_and_instructions(server: MCPServer) -> None:
+    async with Client(server) as client:
+        tools = await client.list_tools()
+        assert {tool.name for tool in tools.tools} == TOOLS
+        assert all(tool.description for tool in tools.tools)
+        assert client.instructions is not None
+        assert "generate_texture" in client.instructions
+
+
+async def test_stdio_server_answers_list_tools(tmp_path: Path) -> None:
+    params = StdioServerParameters(
+        command=sys.executable,
+        args=["-c", "from texture_gen.adapters.mcp.server import main; main([])"],
+        env={**os.environ, "TEXGEN_WORKDIR": str(tmp_path)},
+    )
+    async with Client(params) as client:
+        tools = await client.list_tools()
+    assert {tool.name for tool in tools.tools} == TOOLS
+
+
+# --------------------------------------------------------------------------- CA2
+
+
+async def test_generate_returns_text_and_png(server: MCPServer, dirs: tuple[Path, Path]) -> None:
+    async with Client(server) as client:
+        result = await client.call_tool("generate_texture", {"spec": ORE})
+    summary = _check_preview(result)
+    folder = dirs[0] / "cyan_ore"
+    assert summary["texture_paths"] == [str(folder / "cyan_ore.png")]
+    assert summary["preview_path"] == str(folder / "cyan_ore_preview.png")
+    assert summary["passed"] is True
+
+
+async def test_convert_patch_and_validate(server: MCPServer, sword: Path) -> None:
+    async with Client(server) as client:
+        converted = await client.call_tool(
+            "convert_image",
+            {"image_path": str(sword), "kind": "item", "name": "ember_sword", "max_colors": 5},
+        )
+        texture = _check_preview(converted)["texture_paths"][0]
+        patched = await client.call_tool(
+            "patch_texture",
+            {"texture_path": texture, "edits": [{"x": 0, "y": 0, "color": "transparent"}]},
+        )
+        _check_preview(patched)
+        validated = await client.call_tool(
+            "validate_texture", {"texture_path": texture, "kind": "item"}
+        )
+    assert not validated.is_error
+    report = json.loads(_text(validated))
+    assert report["metrics"]["coverage"] is not None
+
+
+async def test_catalog_tools(server: MCPServer) -> None:
+    async with Client(server) as client:
+        schema = json.loads(_text(await client.call_tool("get_spec_schema", {})))
+        generators = json.loads(_text(await client.call_tool("list_generators", {})))
+        palettes = json.loads(_text(await client.call_tool("list_palettes", {})))
+    assert "name" in schema["properties"]
+    assert {"stone", "ore"} <= {g["name"] for g in generators["generators"]}
+    assert "vanilla_stone" in {p["name"] for p in palettes["palettes"]}
+
+
+# --------------------------------------------------------------------------- CA3
+
+
+async def test_invalid_spec_names_the_field(server: MCPServer) -> None:
+    spec = {key: value for key, value in ORE.items() if key != "faces"}
+    async with Client(server) as client:
+        result = await client.call_tool("generate_texture", {"spec": spec})
+    assert result.is_error
+    assert "faces" in _text(result)
+
+
+async def test_domain_errors_reach_the_model(server: MCPServer) -> None:
+    spec = {**ORE, "faces": {"all": {"generator": "lava"}}}
+    async with Client(server) as client:
+        result = await client.call_tool("generate_texture", {"spec": spec})
+    assert result.is_error
+    assert "unknown generator 'lava'" in _text(result)
+    assert "Traceback" not in _text(result)
+
+
+# --------------------------------------------------------------------------- CA4
+
+
+async def test_paths_outside_the_allowed_dirs_are_refused(
+    server: MCPServer, tmp_path: Path
+) -> None:
+    outside = tmp_path / "outside.png"
+    Image.fromarray(synthetic_sword(64)).save(outside)
+    reference = {
+        "name": "ember_sword",
+        "kind": "item",
+        "mode": "reference",
+        "reference": {"path": str(outside)},
+        "palette": {"extract": True},
+    }
+    async with Client(server) as client:
+        calls = [
+            await client.call_tool(
+                "convert_image", {"image_path": str(outside), "kind": "item", "name": "x"}
+            ),
+            await client.call_tool("generate_texture", {"spec": reference}),
+            await client.call_tool(
+                "validate_texture", {"texture_path": "../outside.png", "kind": "item"}
+            ),
+            await client.call_tool("patch_texture", {"texture_path": str(outside), "edits": []}),
+        ]
+    for result in calls:
+        assert result.is_error
+        assert "not allowed" in _text(result)
