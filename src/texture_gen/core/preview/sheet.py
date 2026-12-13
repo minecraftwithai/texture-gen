@@ -11,7 +11,7 @@ from texture_gen.core.preview.font import render_text, text_size
 from texture_gen.core.preview.grid import pixel_grid_overlay
 from texture_gen.core.preview.slot import inventory_slot
 from texture_gen.core.preview.swatches import palette_swatches
-from texture_gen.core.preview.upscale import tile_grid
+from texture_gen.core.preview.upscale import tile_grid, upscale
 from texture_gen.domain.color import Palette
 from texture_gen.domain.types import Face, RGBAImage
 from texture_gen.errors import GenerationError
@@ -192,3 +192,28 @@ def block_panels(
 def block_sheet(faces: Mapping[Face, RGBAImage], palette: Palette | None = None) -> RGBAImage:
     """The preview sheet of a block (see :func:`block_panels`)."""
     return compose_sheet(block_panels(faces, palette))
+
+
+def comparison_row(before: RGBAImage, after: RGBAImage) -> list[Panel]:
+    """Panels ``[VANILLA] [NEW]``: the original texture and the result, enlarged side by side.
+
+    Args:
+        before: The texture as it was (e.g. the vanilla one).
+        after: The texture as it is now, same size.
+
+    Returns:
+        One row of panels, to append to a sheet's rows.
+
+    Raises:
+        GenerationError: If the two images differ in size.
+    """
+    check_rgba(before, "original texture")
+    check_rgba(after, "new texture")
+    if before.shape != after.shape:
+        msg = f"cannot compare a {before.shape[:2]} texture with a {after.shape[:2]} one"
+        raise GenerationError(msg)
+    factor = _factor(SLOT_TARGET, max(before.shape[:2]))
+    return [
+        Panel(f"VANILLA ×{factor}", upscale(before, factor)),
+        Panel(f"NEW ×{factor}", upscale(after, factor)),
+    ]
