@@ -20,7 +20,7 @@ Arquitetura geral: [`../PLAN.md`](../PLAN.md).
 | [008](SPEC-008-validation.md) | Validação e métricas | 2 | 001, 002 | ✅ | Done |
 | [009](SPEC-009-preview.md) | Prévias | 2 | 001, 002 | ✅ | Done |
 | [010](SPEC-010-minecraft-export.md) | Export Minecraft | 4 | 001 | — | Todo |
-| [011](SPEC-011-pipeline-service.md) | Pipeline e TextureService | 4 | 003–009 | ✅ | Todo |
+| [011](SPEC-011-pipeline-service.md) | Pipeline e TextureService | 4 | 003–009 | ✅ | Done |
 | [012](SPEC-012-cli.md) | CLI `texgen` | 5 | 011 | — | Todo |
 | [013](SPEC-013-mcp-server.md) | MCP server | 5 | 011 | ✅ | Todo |
 | [014](SPEC-014-claude-skill.md) | Skill do Claude | 5 | 012 | — | Todo |

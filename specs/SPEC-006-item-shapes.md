@@ -36,3 +36,8 @@ Um mini-DSL de formas em camadas, rasterizado sem antialiasing, com material (ra
 
 ## Testes
 Unit + golden.
+
+## Notas
+- SPEC-011: o builder já monta `describe+item` (paleta → `RasterizeShape` → pós → validação → prévia). A etapa
+  `RasterizeShape` (`pipeline/stages.py`) hoje lança `SpecError`; esta SPEC só precisa trocá-la pela rasterização e
+  estender o CA1 da SPEC-011.
