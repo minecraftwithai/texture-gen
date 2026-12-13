@@ -129,7 +129,9 @@ uv sync --extra bg
       "command": "wsl.exe",
       "args": [
         "-d", "Ubuntu",
-        "-e", "/usr/bin/env", "TEXGEN_WORKDIR=/home/<usuario>/texgen-out",
+        "-e", "/usr/bin/env",
+        "TEXGEN_WORKDIR=/home/<usuario>/texgen-out",
+        "TEXGEN_ALLOWED_DIRS=/home/<usuario>:/mnt/c/Users/<usuario-windows>/Pictures",
         "/home/<usuario>/.local/bin/uv", "run",
         "--directory", "/home/<usuario>/projects/texture-gen",
         "texgen-mcp"
@@ -140,8 +142,11 @@ uv sync --extra bg
 ```
 
    - Os caminhos são absolutos porque o `wsl.exe -e` não carrega o `PATH` do shell (onde o `uv` foi instalado).
-   - Variáveis do bloco `env` do Claude Desktop não chegam ao Linux; por isso o `TEXGEN_WORKDIR` vai em `/usr/bin/env`.
+   - Variáveis do bloco `env` do Claude Desktop não chegam ao Linux; por isso elas vão em `/usr/bin/env`.
      Para gravar a saída no Windows, use um caminho `/mnt/c/...` (por exemplo, a pasta `resources` do mod).
+   - O servidor só lê arquivos do `TEXGEN_WORKDIR` e das pastas de `TEXGEN_ALLOWED_DIRS` (separadas por `:`; o padrão é
+     a home do Ubuntu). Para usar imagens de referência salvas no Windows, inclua a pasta delas em `/mnt/c/...`.
+     Caminhos relativos nas tools partem do `TEXGEN_WORKDIR`.
 
    **macOS / Linux:**
 
@@ -152,7 +157,8 @@ uv sync --extra bg
       "command": "uv",
       "args": ["run", "--directory", "/caminho/para/texture-gen", "texgen-mcp"],
       "env": {
-        "TEXGEN_WORKDIR": "/caminho/para/saida"
+        "TEXGEN_WORKDIR": "/caminho/para/saida",
+        "TEXGEN_ALLOWED_DIRS": "/caminho/para/referencias"
       }
     }
   }
@@ -160,7 +166,23 @@ uv sync --extra bg
 ```
 
 3. Reinicie o Claude Desktop e peça, por exemplo:
-   > "Crie a textura de um minério de rubi em pedra, 16x16, para o meu mod `meumod`."
+   > "Crie a textura de um minério ciano em pedra, 16x16."
+
+   O Claude recebe a folha de prévia como imagem na própria conversa e pode ajustar o resultado.
+
+Tools do servidor:
+
+| Tool | O que faz |
+|---|---|
+| `get_spec_schema` | JSON Schema da `TextureSpec` |
+| `list_generators` / `list_palettes` | geradores (parâmetros e exemplo) e presets de paleta |
+| `generate_texture` | gera a partir de uma spec; devolve o resumo do report **e a prévia (PNG)** |
+| `convert_image` | atalho: imagem de referência → textura, com paleta extraída |
+| `patch_texture` | edita pixels de uma textura e refaz o report e a prévia |
+| `validate_texture` | mede um PNG e lista os problemas |
+
+A exportação para o mod (`export_texture`) chega com a SPEC-010; até lá, copie os PNGs da pasta de saída para
+`assets/<modid>/textures/`.
 
 ### Claude Code, via skill
 

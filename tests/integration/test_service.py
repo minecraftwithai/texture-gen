@@ -229,3 +229,23 @@ def test_rembg_is_registered() -> None:
     from texture_gen.core.preprocess import list_removers  # noqa: PLC0415
 
     assert "rembg" in list_removers()
+
+
+# --------------------------------------------------------------------------- convert (SPEC-013)
+
+
+def test_convert_builds_a_reference_spec(service: TextureService, sword_ref: Path) -> None:
+    result = service.convert(sword_ref, TextureKind.ITEM, "ember_sword", max_colors=5)
+    spec = result.report.spec
+    assert spec is not None
+    assert spec.mode == "reference"
+    assert spec.reference is not None
+    assert spec.reference.path == sword_ref
+    assert spec.palette.extract
+    assert spec.palette.max_colors == 5
+    assert result.texture_paths[0].name == "ember_sword.png"
+
+
+def test_convert_with_a_bad_name_is_a_spec_error(service: TextureService, sword_ref: Path) -> None:
+    with pytest.raises(SpecError, match="name"):
+        service.convert(sword_ref, TextureKind.ITEM, "Ember Sword")

@@ -1,19 +1,168 @@
-"""MCP server behind the ``texgen-mcp`` command (stub until SPEC-013).
+"""MCP server behind the ``texgen-mcp`` command (stdio), for Claude Desktop and Claude Code.
 
-For now it serves an MCP server with no tools over stdio, so hosts can already be configured.
+Every tool calls ``TextureService`` only. Domain errors become tool errors whose message the model
+reads; tools that make a texture also return the preview sheet as a PNG image.
 """
 
 import argparse
-from collections.abc import Sequence
+import base64
+import json
+import os
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Annotated, Any, Literal
 
-from mcp.server import MCPServer
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import CallToolResult, ImageContent, TextContent
+from pydantic import Field
+
+from texture_gen.adapters.mcp.paths import PathPolicy
+from texture_gen.application import TextureService
+from texture_gen.domain.patch import PixelEdit
+from texture_gen.domain.report import TextureResult
+from texture_gen.domain.spec import TextureSpec
+from texture_gen.domain.types import TextureKind
+from texture_gen.errors import TextureGenError
 
 SERVER_NAME = "texture-gen"
 
+INSTRUCTIONS = """\
+Makes Minecraft (Java) textures: you describe them as a TextureSpec, the tool draws them.
 
-def build_server() -> MCPServer:
-    """Create the MCP server. Tools are registered in SPEC-013."""
-    return MCPServer(SERVER_NAME)
+Flow:
+1. get_spec_schema, list_generators and list_palettes show what a spec may contain.
+2. Blocks: generate_texture with mode='describe' and faces (e.g. generator 'ore' on a
+   'vanilla_stone' preset plus an accent ramp). Items: convert_image on a reference picture
+   (plain background), or generate_texture with mode='reference'.
+3. Look at the returned preview sheet and read the report issues and their hints.
+4. Fix it: change the spec and generate again (same seed = same texture), or patch_texture to
+   edit single pixels. At most ~3 rounds before showing the user.
+5. The PNGs are in the work dir (texture_paths); copy them into assets/<modid>/textures/.
+
+Style: 16x16, light from the top left, 3 to 5 shades per material with a hue shift, item outline
+darker than the base color (never pure black), no orphan pixels, readable silhouette, blocks
+that tile.
+"""
+
+type Size = Literal[16, 32, 64]
+
+
+@contextmanager
+def _tool_errors() -> Iterator[None]:
+    """Turn texture-gen errors into tool errors, whose message the model can act on."""
+    try:
+        yield
+    except TextureGenError as exc:
+        raise ToolError(str(exc)) from exc
+
+
+def _summary(result: TextureResult) -> str:
+    report = json.loads(result.report.to_json())
+    metrics = {key: value for key, value in report["metrics"].items() if value is not None}
+    return json.dumps(
+        {
+            "passed": result.report.passed,
+            "metrics": metrics,
+            "issues": report["issues"],
+            "texture_paths": [str(path) for path in result.texture_paths],
+            "preview_path": str(result.preview_paths[0]),
+        },
+        ensure_ascii=False,
+    )
+
+
+def _with_preview(result: TextureResult) -> CallToolResult:
+    image = base64.b64encode(result.preview_paths[0].read_bytes()).decode("ascii")
+    return CallToolResult(
+        content=[
+            TextContent(type="text", text=_summary(result)),
+            ImageContent(type="image", data=image, mime_type="image/png"),
+        ]
+    )
+
+
+def _checked_spec(spec: TextureSpec, policy: PathPolicy) -> TextureSpec:
+    if spec.reference is None:
+        return spec
+    path = policy.check(spec.reference.path)
+    return spec.model_copy(update={"reference": spec.reference.model_copy(update={"path": path})})
+
+
+def build_server(
+    service: TextureService | None = None, policy: PathPolicy | None = None
+) -> MCPServer:
+    """Create the MCP server with its tools.
+
+    Args:
+        service: The facade to call; by default one writing to ``policy.workdir``.
+        policy: Allowed paths; by default read from ``TEXGEN_WORKDIR``/``TEXGEN_ALLOWED_DIRS``.
+
+    Returns:
+        The server, ready to ``run()``.
+    """
+    policy = policy or PathPolicy.from_env(os.environ)
+    service = service or TextureService(policy.workdir)
+    server = MCPServer(SERVER_NAME, instructions=INSTRUCTIONS)
+
+    @server.tool()
+    def get_spec_schema() -> dict[str, Any]:
+        """JSON Schema of TextureSpec, with a description of every field."""
+        return service.schema()
+
+    @server.tool()
+    def list_generators() -> dict[str, Any]:
+        """Procedural block generators, with parameter schemas and a valid example each."""
+        return {"generators": [info.model_dump(mode="json") for info in service.generators()]}
+
+    @server.tool()
+    def list_palettes() -> dict[str, Any]:
+        """Palette presets (palette.preset) with their color ramps, dark to light."""
+        return {"palettes": [info.model_dump(mode="json") for info in service.palettes()]}
+
+    @server.tool(structured_output=False)
+    def generate_texture(spec: TextureSpec) -> CallToolResult:
+        """Make a texture from a TextureSpec. Returns the report summary and the preview sheet."""
+        with _tool_errors():
+            return _with_preview(service.generate(_checked_spec(spec, policy)))
+
+    @server.tool(structured_output=False)
+    def convert_image(
+        image_path: Annotated[str, Field(description="Reference image (PNG, JPG or WebP).")],
+        kind: Annotated[TextureKind, Field(description="'item' or 'block'.")],
+        name: Annotated[str, Field(description="Texture name in snake_case, e.g. 'ember_sword'.")],
+        size: Annotated[Size, Field(description="Texture size in pixels.")] = 16,
+        max_colors: Annotated[
+            int, Field(ge=2, le=64, description="Colors extracted from the image.")
+        ] = 6,
+    ) -> CallToolResult:
+        """Convert a reference image into a texture with the default rules (a shortcut)."""
+        with _tool_errors():
+            image = policy.check(Path(image_path))
+            return _with_preview(service.convert(image, kind, name, size, max_colors))
+
+    @server.tool(structured_output=False)
+    def patch_texture(
+        texture_path: Annotated[str, Field(description="A texture PNG made by this server.")],
+        edits: Annotated[list[PixelEdit], Field(description="Pixel edits, applied in order.")],
+    ) -> CallToolResult:
+        """Edit single pixels of a texture, then refresh its report and preview."""
+        with _tool_errors():
+            return _with_preview(service.patch(policy.check(Path(texture_path)), edits))
+
+    @server.tool()
+    def validate_texture(
+        texture_path: Annotated[str, Field(description="The PNG to check.")],
+        kind: Annotated[TextureKind, Field(description="'item' or 'block'.")],
+    ) -> dict[str, Any]:
+        """Measure a texture PNG and list its issues (nothing is written)."""
+        with _tool_errors():
+            report = service.validate(policy.check(Path(texture_path)), kind)
+        data: dict[str, Any] = json.loads(report.to_json())
+        return data
+
+    return server
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -24,7 +173,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     """
     parser = argparse.ArgumentParser(
         prog="texgen-mcp",
-        description="texture-gen MCP server (stdio), for Claude Desktop or Claude Code.",
+        description=(
+            "texture-gen MCP server (stdio), for Claude Desktop or Claude Code. "
+            "Environment: TEXGEN_WORKDIR (output folder, default ~/texture-gen-out) and "
+            "TEXGEN_ALLOWED_DIRS (readable folders, separated by ':' or ';' on Windows)."
+        ),
     )
     parser.parse_args(argv)
     build_server().run()

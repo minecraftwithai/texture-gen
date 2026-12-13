@@ -22,7 +22,7 @@ Arquitetura geral: [`../PLAN.md`](../PLAN.md).
 | [010](SPEC-010-minecraft-export.md) | Export Minecraft | 4 | 001 | — | Todo |
 | [011](SPEC-011-pipeline-service.md) | Pipeline e TextureService | 4 | 003–009 | ✅ | Done |
 | [012](SPEC-012-cli.md) | CLI `texgen` | 5 | 011 | — | Todo |
-| [013](SPEC-013-mcp-server.md) | MCP server | 5 | 011 | ✅ | Todo |
+| [013](SPEC-013-mcp-server.md) | MCP server | 5 | 011 | ✅ | Review |
 | [014](SPEC-014-claude-skill.md) | Skill do Claude | 5 | 012 | — | Todo |
 | [015](SPEC-015-docs.md) | Documentação MkDocs | 6 | 000 | — | Todo |
 
