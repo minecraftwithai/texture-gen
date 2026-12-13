@@ -17,10 +17,11 @@ class TextureKind(StrEnum):
 
 
 class Mode(StrEnum):
-    """How the texture is made: from a description (procedural) or from a reference image."""
+    """How the texture is made: procedural, from a reference image, or from a vanilla texture."""
 
     DESCRIBE = "describe"
     REFERENCE = "reference"
+    VANILLA = "vanilla"
 
 
 class Face(StrEnum):
