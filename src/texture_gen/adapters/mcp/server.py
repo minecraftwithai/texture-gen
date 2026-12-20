@@ -21,6 +21,7 @@ from pydantic import Field
 from texture_gen.adapters.mcp.paths import PathPolicy
 from texture_gen.application import TextureService
 from texture_gen.domain.patch import PixelEdit
+from texture_gen.domain.reference import ReferenceAnalysis
 from texture_gen.domain.report import TextureResult
 from texture_gen.domain.spec import TextureSpec
 from texture_gen.domain.types import TextureKind
@@ -52,6 +53,13 @@ Two ways, pick by what the user wants:
    "y": 4, "width": 8, "height": 8}, "material": "ruby", "shading": "bevel"}]}}.
    Example item: an ellipse of 'ruby' with shading 'dome' plus a few light 'pixels' for the shine.
    Set post.remove_orphans to false to keep single-pixel details (eyes, sparkles).
+   From the user's image: call analyze_reference first; it numbers the image's color groups
+   (ref:0 = largest) and shows them. Then set compose.reference {"path": ..., "colors": N} and
+   use "color": "ref:N" for materials (the image's colors in a vanilla-style ramp) and
+   {"type": "region", "colors": [N, ...]} shapes (the image's parts, fitted to the canvas or to
+   an optional box x/y/width/height). The preview adds REFERENCE | RESULT and the report
+   'reference_distance'; mix regions with your own shapes for details the image is too blurry
+   for.
 
 2. A VARIANT of something that exists: mode='vanilla' recolors a texture of the user's game; the
    drawing stays exactly the vanilla one:
@@ -129,10 +137,26 @@ def _vanilla_result(info: VanillaTextureInfo) -> CallToolResult:
 
 
 def _checked_spec(spec: TextureSpec, policy: PathPolicy) -> TextureSpec:
-    if spec.reference is None:
-        return spec
-    path = policy.check(spec.reference.path)
-    return spec.model_copy(update={"reference": spec.reference.model_copy(update={"path": path})})
+    if spec.reference is not None:
+        path = policy.check(spec.reference.path)
+        reference = spec.reference.model_copy(update={"path": path})
+        spec = spec.model_copy(update={"reference": reference})
+    compose = spec.compose
+    if compose is not None and compose.reference is not None:
+        guide = compose.reference.model_copy(update={"path": policy.check(compose.reference.path)})
+        spec = spec.model_copy(update={"compose": compose.model_copy(update={"reference": guide})})
+    return spec
+
+
+def _analysis_result(analysis: ReferenceAnalysis) -> CallToolResult:
+    summary = analysis.model_dump(mode="json", exclude={"preview_path"})
+    image = base64.b64encode(analysis.preview_path.read_bytes()).decode("ascii")
+    return CallToolResult(
+        content=[
+            TextContent(type="text", text=json.dumps(summary, ensure_ascii=False)),
+            ImageContent(type="image", data=image, mime_type="image/png"),
+        ]
+    )
 
 
 def build_server(
@@ -189,6 +213,27 @@ def build_server(
         with _tool_errors():
             image = policy.check(Path(image_path))
             return _with_preview(service.convert(image, kind, name, size, max_colors))
+
+    @server.tool(structured_output=False)
+    def analyze_reference(
+        image_path: Annotated[str, Field(description="Reference image (PNG, JPG or WebP).")],
+        colors: Annotated[
+            int, Field(ge=2, le=16, description="Color groups to split the image into.")
+        ] = 6,
+        kind: Annotated[
+            TextureKind,
+            Field(description="'item'/'entity': cut out the subject; 'block': the whole image."),
+        ] = TextureKind.ITEM,
+    ) -> CallToolResult:
+        """Split a reference image into numbered color groups, to follow it in a compose spec.
+
+        Returns the groups (ref:0 is the largest) and a sheet with the image, the group map and
+        the swatches. Use 'ref:N' as a material color and {"type": "region", "colors": [N]} as a
+        shape, with compose.reference set to the same image and colors.
+        """
+        with _tool_errors():
+            image = policy.check(Path(image_path))
+            return _analysis_result(service.analyze_reference(image, colors, kind))
 
     @server.tool(structured_output=False)
     def patch_texture(

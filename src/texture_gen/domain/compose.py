@@ -6,25 +6,42 @@ falls inside them; ``line`` and ``pixels`` take pixel indices (``[3, 5]`` is the
 row 5).
 """
 
+from pathlib import Path
 from typing import Annotated, Literal, Self
 
-from pydantic import Field, PositiveFloat, model_validator
+from pydantic import Field, NonNegativeInt, PositiveFloat, PositiveInt, model_validator
 
 from texture_gen.domain.base import DomainModel
 from texture_gen.domain.color import SNAKE_CASE, Color
 
 PATTERN_PATTERN = r"^(flat|noise|vanilla:(block|item)/[a-z0-9_]+(/[a-z0-9_]+)*)$"
 VANILLA_PATTERN_PREFIX = "vanilla:"
+REF_PREFIX = "ref:"
+REF_PATTERN = r"^ref:[0-9]+$"
 
 # Plain aliases (not ``type``): they stay inline in the JSON Schema, without undocumented $defs.
 Point = tuple[float, float]
 PixelPoint = tuple[int, int]
+RefColor = Annotated[str, Field(pattern=REF_PATTERN)]
+"""A color group of the reference image, ``'ref:N'`` (SPEC-019)."""
+
+
+def ref_index(color: object) -> int | None:
+    """``N`` of a ``'ref:N'`` color, else ``None``."""
+    if isinstance(color, str) and color.startswith(REF_PREFIX):
+        return int(color.removeprefix(REF_PREFIX))
+    return None
 
 
 class MaterialSpec(DomainModel):
     """A material: a color ramp in the Minecraft style and a drawing that picks its shades."""
 
-    color: Color = Field(description="Base (middle) tone of the material's ramp.")
+    color: Color | RefColor = Field(
+        description=(
+            "Base (middle) tone of the material's ramp: '#RRGGBB', or 'ref:N' for color group N "
+            "of the reference image (see analyze_reference)."
+        )
+    )
     shades: int = Field(default=4, ge=2, le=8, description="Shades of the ramp, dark to light.")
     hue_shift: float = Field(
         default=0.08,
@@ -107,7 +124,41 @@ class Pixels(DomainModel):
     )
 
 
-Shape = Annotated[Fill | Rect | Ellipse | Polygon | Line | Pixels, Field(discriminator="type")]
+class Region(DomainModel):
+    """Pixels where the reference image is one of the given color groups (SPEC-019).
+
+    The image is stretched over the box (default: the whole canvas) and each pixel takes the
+    group with the most area in it.
+    """
+
+    type: Literal["region"] = Field(default="region", description="Shape kind.")
+    colors: tuple[NonNegativeInt, ...] = Field(
+        min_length=1, description="Color groups of the reference, e.g. [0, 2]."
+    )
+    x: int | None = Field(default=None, description="Left edge of the box, in pixels.")
+    y: int | None = Field(default=None, description="Top edge of the box, in pixels.")
+    width: PositiveInt | None = Field(default=None, description="Box width in pixels.")
+    height: PositiveInt | None = Field(default=None, description="Box height in pixels.")
+
+    @model_validator(mode="after")
+    def _whole_box(self) -> Self:
+        given = [v is not None for v in (self.x, self.y, self.width, self.height)]
+        if any(given) and not all(given):
+            msg = "a region box needs all of x, y, width and height (or none: the whole canvas)"
+            raise ValueError(msg)
+        return self
+
+    @property
+    def box(self) -> tuple[int, int, int, int] | None:
+        """``(x, y, width, height)``, or ``None`` for the whole canvas."""
+        if self.x is None or self.y is None or self.width is None or self.height is None:
+            return None
+        return self.x, self.y, self.width, self.height
+
+
+Shape = Annotated[
+    Fill | Rect | Ellipse | Polygon | Line | Pixels | Region, Field(discriminator="type")
+]
 
 
 class LayerSpec(DomainModel):
@@ -146,6 +197,25 @@ class LayerSpec(DomainModel):
 MaterialName = Annotated[str, Field(pattern=SNAKE_CASE)]
 
 
+class ReferenceGuide(DomainModel):
+    """Reference image that guides a compose texture (SPEC-019): colors and regions, not pixels."""
+
+    path: Path = Field(description="Path to the reference image (PNG, JPG or WebP).")
+    background: Literal["auto", "none", "alpha", "border_flood", "rembg"] = Field(
+        default="auto",
+        description="Background removal, as in mode='reference' ('auto': alpha or border color).",
+    )
+    crop: Literal["auto", "none", "center"] = Field(
+        default="auto", description="Cropping, as in mode='reference' ('auto': items only)."
+    )
+    padding: float = Field(
+        default=0.0, ge=0.0, le=0.5, description="Margin around the cropped subject."
+    )
+    colors: int = Field(
+        default=6, ge=2, le=16, description="Color groups to split the image into ('ref:N')."
+    )
+
+
 class ComposeSpec(DomainModel):
     """A texture made of layers (mode='compose'): the way to create new things.
 
@@ -159,6 +229,13 @@ class ComposeSpec(DomainModel):
     layers: tuple[LayerSpec, ...] = Field(
         min_length=1, description="Layers, painted in order (later ones on top)."
     )
+    reference: ReferenceGuide | None = Field(
+        default=None,
+        description=(
+            "Image to follow: enables 'ref:N' colors and 'region' shapes, and adds a "
+            "REFERENCE | RESULT row and 'reference_distance' to the report."
+        ),
+    )
     version: str | None = Field(
         default=None,
         description=(
@@ -166,6 +243,23 @@ class ComposeSpec(DomainModel):
             "pinned when generating, so the saved spec reproduces the texture."
         ),
     )
+
+    @model_validator(mode="after")
+    def _references_need_an_image(self) -> Self:
+        if self.reference is not None:
+            return self
+        for name, material in self.materials.items():
+            if ref_index(material.color) is not None:
+                msg = (
+                    f"material {name!r} uses {material.color!r}, which needs 'reference' "
+                    "(the image whose color groups 'ref:N' refers to)"
+                )
+                raise ValueError(msg)
+        for index, layer in enumerate(self.layers):
+            if isinstance(layer.shape, Region):
+                msg = f"layers[{index}] is a 'region' shape, which needs 'reference' (an image)"
+                raise ValueError(msg)
+        return self
 
     @model_validator(mode="after")
     def _layers_use_known_materials(self) -> Self:

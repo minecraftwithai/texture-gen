@@ -69,11 +69,16 @@ def resolve_spec(spec: TextureSpec) -> TextureSpec:
     reference = spec.reference
     if reference is not None:
         reference = reference.model_copy(update={"path": reference.path.absolute()})
+    compose = spec.compose
+    if compose is not None and compose.reference is not None:
+        guide = compose.reference.model_copy(update={"path": compose.reference.path.absolute()})
+        compose = compose.model_copy(update={"reference": guide})
     return spec.model_copy(
         update={
             "post": post,
             "palette": palette,
             "reference": reference,
+            "compose": compose,
             "downscale": _downscale(spec),
         }
     )

@@ -420,3 +420,28 @@ def test_compose_item_without_vanilla_patterns_needs_no_game(service: TextureSer
     assert result.report.spec.compose is not None
     assert result.report.spec.compose.version is None
     assert _pixels(result.texture_paths[0]).shape == (16, 16, 4)
+
+
+def test_analyze_reference_writes_a_preview(service: TextureService, tmp_path: Path) -> None:
+    """SPEC-019 CA2."""
+    from helpers.reference import save_reference  # noqa: PLC0415
+
+    path = save_reference(tmp_path / "refs")
+    analysis = service.analyze_reference(path, colors=3, kind=TextureKind.BLOCK)
+    assert [c.index for c in analysis.colors] == [0, 1, 2]
+    assert analysis.colors[0].share > analysis.colors[1].share
+    assert analysis.preview_path.is_file()
+    item = service.analyze_reference(path, colors=3)
+    assert len(item.colors) == 2  # the blue background is removed for items
+
+
+def test_guided_compose_reproduces(service: TextureService, tmp_path: Path) -> None:
+    """SPEC-019 CA7 through the service (the saved spec replays byte for byte)."""
+    from helpers.reference import guided_item, save_reference  # noqa: PLC0415
+
+    path = save_reference(tmp_path / "refs")
+    first = service.generate(TextureSpec.model_validate(guided_item(path)))
+    assert first.report.metrics.reference_distance is not None
+    saved = first.texture_paths[0].with_name("disc_gem.spec.json")
+    replay = service.generate(TextureSpec.model_validate_json(saved.read_text("utf-8")))
+    assert replay.texture_paths[0].read_bytes() == first.texture_paths[0].read_bytes()

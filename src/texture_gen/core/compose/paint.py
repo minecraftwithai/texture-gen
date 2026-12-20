@@ -13,8 +13,9 @@ from texture_gen.core.compose.materials import (
     vanilla_texture_of,
 )
 from texture_gen.core.compose.rasterize import Mask, rasterize
-from texture_gen.domain.color import Palette
-from texture_gen.domain.compose import ComposeSpec, LayerSpec
+from texture_gen.core.reference import Clusters
+from texture_gen.domain.color import Color, Palette
+from texture_gen.domain.compose import ComposeSpec, LayerSpec, ref_index
 from texture_gen.domain.types import RGBAImage
 from texture_gen.errors import SpecError
 
@@ -28,6 +29,27 @@ def vanilla_patterns(spec: ComposeSpec) -> list[str]:
     """The vanilla textures the materials draw from, without repeats, in material order."""
     names = (vanilla_texture_of(material) for material in spec.materials.values())
     return list(dict.fromkeys(name for name in names if name is not None))
+
+
+def resolve_references(spec: ComposeSpec, colors: tuple[Color, ...]) -> ComposeSpec:
+    """Replace every ``'ref:N'`` material color with color group ``N`` of the reference.
+
+    Raises:
+        SpecError: ``N`` is not a group of the reference (the message says how many there are).
+    """
+    materials = dict(spec.materials)
+    for name, material in spec.materials.items():
+        index = ref_index(material.color)
+        if index is None:
+            continue
+        if index >= len(colors):
+            msg = (
+                f"material {name!r} uses 'ref:{index}', but the reference has {len(colors)} "
+                f"groups (ref:0..ref:{len(colors) - 1}); see analyze_reference"
+            )
+            raise SpecError(msg)
+        materials[name] = material.model_copy(update={"color": colors[index]})
+    return spec.model_copy(update={"materials": materials})
 
 
 def compose_palette(spec: ComposeSpec) -> Palette:
@@ -79,9 +101,11 @@ def shading_offsets(mask: Mask, shading: str) -> IntMap:
     return offsets
 
 
-def layer_mask(layer: LayerSpec, height: int, width: int) -> Mask:
+def layer_mask(
+    layer: LayerSpec, height: int, width: int, reference: Clusters | None = None
+) -> Mask:
     """Pixels a layer covers on the canvas (its shape and, if any, the mirror image)."""
-    return mirrored(rasterize(layer.shape, height, width), layer.mirror)
+    return mirrored(rasterize(layer.shape, height, width, reference), layer.mirror)
 
 
 def paint_layers(
@@ -161,13 +185,14 @@ def colorize(spec: ComposeSpec, material: IntMap, shade: IntMap) -> RGBAImage:
     return out
 
 
-def compose(
+def compose(  # noqa: PLR0913  (keyword-only inputs: seed and the loaded images)
     spec: ComposeSpec,
     height: int,
     width: int,
     *,
     seed: int,
     vanilla: Mapping[str, RGBAImage],
+    reference: Clusters | None = None,
 ) -> RGBAImage:
     """Draw ``spec`` on a ``height × width`` canvas.
 
@@ -177,6 +202,8 @@ def compose(
         width: Canvas width.
         seed: The spec seed (noise patterns).
         vanilla: The textures named by ``'vanilla:'`` patterns (see :func:`vanilla_patterns`).
+        reference: Color groups of the reference image (``region`` shapes; SPEC-019). Material
+            colors must already be resolved (:func:`resolve_references`).
 
     Returns:
         The RGBA texture: every visible color is a shade of a material ramp.
@@ -185,6 +212,6 @@ def compose(
         SpecError: A layer covers no pixel, or a vanilla pattern texture is missing.
     """
     levels = material_levels(spec, height, width, seed=seed, vanilla=vanilla)
-    masks = [layer_mask(layer, height, width) for layer in spec.layers]
+    masks = [layer_mask(layer, height, width, reference) for layer in spec.layers]
     material, shade = paint_layers(spec, masks, levels, (height, width))
     return colorize(spec, material, shade)

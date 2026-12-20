@@ -32,6 +32,7 @@ TOOLS = {
     "list_vanilla_textures",
     "get_vanilla_texture",
     "download_minecraft",
+    "analyze_reference",
 }
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 ORE: dict[str, Any] = {
@@ -325,3 +326,26 @@ async def test_compose_through_mcp(server: MCPServer) -> None:
         made = await client.call_tool("generate_texture", {"spec": GEM_ITEM})
         _check_preview(made)
         assert json.loads(_text(made))["passed"]
+
+
+async def test_analyze_reference_tool(server: MCPServer, dirs: tuple[Path, Path]) -> None:
+    """SPEC-019 CA2."""
+    from helpers.reference import guided_item, save_reference  # noqa: PLC0415
+
+    path = save_reference(dirs[1] / "refs")
+    async with Client(server) as client:
+        assert client.instructions is not None
+        assert "analyze_reference" in client.instructions
+        result = await client.call_tool("analyze_reference", {"image_path": str(path)})
+        assert not result.is_error, _text(result)
+        text, image = result.content
+        assert isinstance(text, TextContent)
+        assert isinstance(image, ImageContent)
+        assert base64.b64decode(image.data).startswith(PNG_SIGNATURE)
+        data = json.loads(text.text)
+        assert [c["index"] for c in data["colors"]] == [0, 1]
+        made = await client.call_tool("generate_texture", {"spec": guided_item(path)})
+        _check_preview(made)
+        assert "reference_distance" in json.loads(_text(made))["metrics"]
+        outside = await client.call_tool("analyze_reference", {"image_path": "/etc/hosts"})
+        assert outside.is_error

@@ -4,6 +4,7 @@ Pure (NumPy only); the vanilla textures of ``'vanilla:'`` patterns are passed in
 """
 
 from texture_gen.core.compose.materials import (
+    base_color,
     material_ramp,
     material_rng,
     pattern_field,
@@ -19,6 +20,7 @@ from texture_gen.core.compose.paint import (
     material_levels,
     mirrored,
     paint_layers,
+    resolve_references,
     shading_offsets,
     vanilla_patterns,
 )
@@ -26,6 +28,7 @@ from texture_gen.core.compose.rasterize import rasterize
 
 __all__ = [
     "NO_MATERIAL",
+    "base_color",
     "colorize",
     "compose",
     "compose_palette",
@@ -38,6 +41,7 @@ __all__ = [
     "pattern_field",
     "pattern_levels",
     "rasterize",
+    "resolve_references",
     "shading_offsets",
     "vanilla_patterns",
     "vanilla_texture_of",

@@ -160,7 +160,7 @@ def test_rules_declare_kinds(rule: object) -> None:
     assert rule.applies_to <= set(TextureKind)
 
 
-ENTITY_RULES = {"TOO_MANY_COLORS", "LOW_CONTRAST"}
+ENTITY_RULES = {"TOO_MANY_COLORS", "LOW_CONTRAST", "OFF_REFERENCE_COLORS"}
 
 
 @pytest.mark.parametrize("rule", list_rules(), ids=lambda r: r.code)

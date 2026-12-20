@@ -33,3 +33,7 @@ SILHOUETTE_IOU_MIN = 0.75
 
 REFERENCE_CELL_OPAQUE = 0.5
 """``silhouette_iou``: a reduced reference cell is opaque if at least this fraction of it is."""
+
+MAX_REFERENCE_DISTANCE = 0.12
+"""OFF_REFERENCE_COLORS: mean OKLab distance to the reference's color groups above this is
+reported (SPEC-019). Ramps built from 'ref:N' colors stay well below it."""

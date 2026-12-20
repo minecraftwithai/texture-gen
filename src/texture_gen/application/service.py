@@ -13,15 +13,17 @@ from texture_gen.core.color.presets import get_preset, list_presets
 from texture_gen.core.compose import vanilla_patterns
 from texture_gen.core.generators import list_generators
 from texture_gen.core.patch import apply_patch
-from texture_gen.core.preprocess import list_removers, register_remover
+from texture_gen.core.preprocess import list_removers, prepare_reference, register_remover
 from texture_gen.core.preview import block_sheet, entity_sheet, item_sheet
+from texture_gen.core.reference import analysis_sheet, cluster_colors
 from texture_gen.core.validation import ValidationContext, validate
 from texture_gen.core.vanilla import color_counts
 from texture_gen.domain.catalog import GeneratorInfo, PaletteInfo
 from texture_gen.domain.export import ExportResult
 from texture_gen.domain.patch import PixelEdit
+from texture_gen.domain.reference import ReferenceAnalysis, ReferenceColor
 from texture_gen.domain.report import Report, TextureResult
-from texture_gen.domain.spec import ExportSpec, TextureSpec
+from texture_gen.domain.spec import ExportSpec, ReferenceSpec, TextureSpec
 from texture_gen.domain.types import Face, Mode, RGBAImage, TextureKind
 from texture_gen.domain.vanilla import (
     ENTITY_PREFIX,
@@ -45,6 +47,8 @@ DEFAULT_WORKDIR = Path("out")
 """Work dir used when none is given: ``./out/<name>/``."""
 VANILLA_PREVIEWS = "_vanilla"
 """Subfolder of the work dir with the previews of vanilla textures."""
+REFERENCE_PREVIEWS = "_reference"
+"""Subfolder of the work dir with the reference analysis sheets (SPEC-019)."""
 
 
 def register_rembg() -> None:
@@ -202,6 +206,47 @@ class TextureService:
             ReferenceImageError: The file is not a readable image.
         """
         return validate(_read_texture(Path(texture)), ValidationContext(kind=kind))
+
+    def analyze_reference(
+        self, image: Path, colors: int = 6, kind: TextureKind = TextureKind.ITEM
+    ) -> ReferenceAnalysis:
+        """Split a reference image into numbered color groups (SPEC-019).
+
+        The image is prepared as in mode='reference' (items: background removed and cropped;
+        blocks: the whole image). Use the groups as ``'ref:N'`` colors and in ``region`` shapes
+        of a compose spec with ``compose.reference``. The sheet goes to ``<workdir>/_reference/``.
+
+        Args:
+            image: The reference image.
+            colors: Groups wanted (2-16; fewer if the image has fewer colors).
+            kind: Item (and entity) or block: decides how the image is prepared.
+
+        Returns:
+            The groups, largest first, and the path of the preview sheet.
+
+        Raises:
+            SpecError: ``colors`` out of range.
+            ReferenceImageError: The image cannot be read or nothing visible is left.
+        """
+        if not 2 <= colors <= 16:  # noqa: PLR2004
+            msg = f"colors must be between 2 and 16, got {colors}"
+            raise SpecError(msg)
+        image = Path(image)
+        prep_kind = TextureKind.BLOCK if kind is TextureKind.BLOCK else TextureKind.ITEM
+        prepared = prepare_reference(load_image(image), ReferenceSpec(path=image), prep_kind)
+        clusters = cluster_colors(prepared, colors)
+        preview = self._workdir / REFERENCE_PREVIEWS / f"{image.stem}_{kind}_analysis.png"
+        save_png(analysis_sheet(prepared, clusters), preview)
+        return ReferenceAnalysis(
+            path=image,
+            colors=tuple(
+                ReferenceColor(index=i, color=color, share=round(share, 4))
+                for i, (color, share) in enumerate(
+                    zip(clusters.colors, clusters.shares, strict=True)
+                )
+            ),
+            preview_path=preview,
+        )
 
     def export(self, result: TextureResult, export: ExportSpec) -> ExportResult:
         """Write a generated texture into a mod's assets.

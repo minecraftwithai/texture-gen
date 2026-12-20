@@ -1,6 +1,6 @@
 # SPEC-019 — Imagem de referência como guia da criação
 
-- **Status:** Todo
+- **Status:** Done
 - **Fase:** 3
 - **Depende de:** SPEC-018, SPEC-003, SPEC-008, SPEC-009, SPEC-013
 - **Pacotes afetados:** `src/texture_gen/domain/` (`compose.py`, `report.py`, novo `reference.py`),
@@ -78,3 +78,16 @@ Unit (clustering, encaixe, distância, domínio), pipeline, integração (servic
 
 ## Notas
 - O k-means reaproveita a inicialização determinística de `core/color/extract.py`.
+- 2026-12-20, implementação:
+  - `core/reference/` (`clusters.py`: `cluster_colors`, `fit_labels`, `reference_distance`; `sheet.py`:
+    `analysis_sheet`); etapa `AnalyzeReference` entre `preprocess` e `resolve_palette` (o pipeline guiado tem
+    `load_reference → preprocess → analyze_reference → ...`, porque o recorte do fundo é o mesmo da SPEC-008).
+  - Os grupos são numerados por área (empate pela cor em hex), então `ref:0` é sempre a cor dominante.
+  - O k-means é o da SPEC-002 (`kmeans_centers`, agora público), sobre as cores únicas de uma amostra de até
+    256 px de lado; os rótulos são calculados na imagem inteira.
+  - `fit_labels` decide cada pixel pela maioria de área (somas acumuladas), com empate para o fundo: bordas finas
+    da imagem não viram pixels soltos.
+  - Erros de `ref:N` inexistente aparecem como `GenerationError` da etapa `resolve_palette`, com a `SpecError`
+    como causa (é o contrato do `Pipeline`), e a mensagem diz quantos grupos a imagem tem.
+  - A fonte da prévia ganhou o caractere `%`; a folha usa `REF:N` em maiúsculas porque a fonte só tem maiúsculas.
+  - `OFF_REFERENCE_COLORS` vale para todos os tipos, inclusive `entity` (a SPEC-020 usa referência em mobs).

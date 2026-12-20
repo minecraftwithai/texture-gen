@@ -8,9 +8,10 @@ from numpy.typing import NDArray
 from texture_gen.core.color.oklab import srgb_to_oklab
 from texture_gen.core.color.ramp import build_ramp
 from texture_gen.core.generators.noise import fbm
-from texture_gen.domain.color import Ramp
+from texture_gen.domain.color import Color, Ramp
 from texture_gen.domain.compose import VANILLA_PATTERN_PREFIX, MaterialSpec
 from texture_gen.domain.types import RGBAImage
+from texture_gen.errors import SpecError
 
 type Floats = NDArray[np.float64]
 
@@ -21,9 +22,23 @@ _LOW_PERCENTILE = 2.0
 _HIGH_PERCENTILE = 98.0
 
 
+def base_color(material: MaterialSpec) -> Color:
+    """The material's base color.
+
+    Raises:
+        SpecError: The color is still a ``'ref:N'`` (run ``resolve_references`` first).
+    """
+    if isinstance(material.color, Color):
+        return material.color
+    msg = f"{material.color!r} is not resolved: the reference image was not analyzed"
+    raise SpecError(msg)
+
+
 def material_ramp(material: MaterialSpec) -> Ramp:
     """The material's shades, dark to light (``build_ramp`` of SPEC-002)."""
-    return tuple(build_ramp(material.color, material.shades, material.hue_shift, material.contrast))
+    return tuple(
+        build_ramp(base_color(material), material.shades, material.hue_shift, material.contrast)
+    )
 
 
 def vanilla_texture_of(material: MaterialSpec) -> str | None:

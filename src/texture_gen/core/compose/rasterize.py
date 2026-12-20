@@ -5,7 +5,9 @@ from itertools import pairwise
 import numpy as np
 from numpy.typing import NDArray
 
-from texture_gen.domain.compose import Ellipse, Fill, Line, Pixels, Polygon, Rect, Shape
+from texture_gen.core.reference import Clusters, fit_labels
+from texture_gen.domain.compose import Ellipse, Fill, Line, Pixels, Polygon, Rect, Region, Shape
+from texture_gen.errors import SpecError
 
 type Mask = NDArray[np.bool_]
 type Floats = NDArray[np.float64]
@@ -54,20 +56,55 @@ def _line(shape: Line, xs: Floats, ys: Floats) -> Mask:
     return mask
 
 
-def rasterize(shape: Shape, height: int, width: int) -> Mask:
+def _region(shape: Region, height: int, width: int, reference: Clusters | None) -> Mask:
+    """Pixels where the reference, stretched over the box, is one of ``shape.colors``."""
+    if reference is None:
+        msg = "a 'region' shape needs compose.reference (the image to follow)"
+        raise SpecError(msg)
+    groups = len(reference.colors)
+    unknown = [c for c in shape.colors if c >= groups]
+    if unknown:
+        msg = (
+            f"region colors {unknown} do not exist: the reference has {groups} groups "
+            f"(0..{groups - 1}), see analyze_reference"
+        )
+        raise SpecError(msg)
+    x, y, w, h = shape.box or (0, 0, width, height)
+    fitted = np.isin(fit_labels(reference.labels, h, w, groups), shape.colors)
+    mask = np.zeros((height, width), dtype=bool)
+    top, left = max(y, 0), max(x, 0)
+    bottom, right = min(y + h, height), min(x + w, width)
+    if bottom > top and right > left:
+        mask[top:bottom, left:right] = fitted[top - y : bottom - y, left - x : right - x]
+    return mask
+
+
+def rasterize(shape: Shape, height: int, width: int, reference: Clusters | None = None) -> Mask:
     """The pixels of a ``height × width`` canvas covered by ``shape``.
 
     Area shapes (rect, ellipse, polygon) take the pixels whose center is inside; ``line`` and
-    ``pixels`` use pixel indices. Anything outside the canvas is dropped.
+    ``pixels`` use pixel indices; ``region`` follows the reference image (SPEC-019). Anything
+    outside the canvas is dropped.
 
     Args:
         shape: The shape, in texture pixels.
         height: Canvas height.
         width: Canvas width.
+        reference: Color groups of the reference image (``region`` shapes).
 
     Returns:
         A boolean ``(height, width)`` mask (possibly empty).
+
+    Raises:
+        SpecError: A ``region`` without a reference, or with a group it does not have.
     """
+    if isinstance(shape, Region):
+        return _region(shape, height, width, reference)
+    return _geometry(shape, height, width)
+
+
+def _geometry(shape: Shape, height: int, width: int) -> Mask:
+    """Mask of a shape that needs nothing but the canvas size."""
     xs, ys = _centers(height, width)
     match shape:
         case Fill():
@@ -86,3 +123,6 @@ def rasterize(shape: Shape, height: int, width: int) -> Mask:
                 if 0 <= x < width and 0 <= y < height:
                     mask[y, x] = True
             return mask
+        case Region():
+            msg = "a 'region' shape is drawn from the reference, not from geometry"
+            raise SpecError(msg)

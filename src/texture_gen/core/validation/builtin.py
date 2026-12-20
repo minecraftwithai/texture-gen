@@ -73,6 +73,20 @@ def low_contrast(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> li
     )
 
 
+@register_rule("OFF_REFERENCE_COLORS", ALL_KINDS)
+def off_reference_colors(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> list[Issue]:
+    """Colors far from the reference image that guides the texture (SPEC-019)."""
+    value = metrics.reference_distance
+    if value is None or value <= t.MAX_REFERENCE_DISTANCE:
+        return []
+    return _issue(
+        Severity.WARNING,
+        "OFF_REFERENCE_COLORS",
+        f"colors are {value:.3f} (OKLab) away from the reference, above {t.MAX_REFERENCE_DISTANCE}",
+        "Use 'ref:N' colors from analyze_reference for the main materials",
+    )
+
+
 @register_rule("NOT_SEAMLESS", BLOCK)
 def not_seamless(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> list[Issue]:
     """Block whose borders do not continue each other."""

@@ -43,6 +43,14 @@ class Metrics(DomainModel):
     silhouette_iou: float | None = _ratio(
         "IoU between the texture and the reference silhouette (mode='reference')."
     )
+    reference_distance: float | None = Field(
+        default=None,
+        ge=0.0,
+        description=(
+            "Mean OKLab distance from the visible pixels to the nearest color group of the "
+            "reference image (compose with 'reference'); 0 = only the image's colors."
+        ),
+    )
     width: int | None = _count("Texture width in pixels (entities, whose atlas is not square).")
     height: int | None = _count("Texture height in pixels (entities).")
 
