@@ -1,6 +1,8 @@
 """Turn every 'auto' of a spec into the concrete value the pipeline will use."""
 
 from texture_gen.core.downscale import default_method, list_downscalers
+from texture_gen.core.model import resolve_model
+from texture_gen.domain.model import ModelSpec
 from texture_gen.domain.spec import DownscaleSpec, TextureSpec
 from texture_gen.domain.types import Mode, TextureKind
 from texture_gen.errors import SpecError
@@ -44,7 +46,9 @@ def resolve_spec(spec: TextureSpec) -> TextureSpec:
     none for blocks (always none for mode='vanilla', which keeps the drawing).
     ``downscale.method``: edge_aware for items (mode without
     ``preserve_edges``), box for blocks. ``palette.max_colors`` with ``extract``: 6 for items, 8
-    for blocks. ``reference.path`` becomes absolute. Applying it twice changes nothing.
+    for blocks. ``reference.path`` becomes absolute. A new entity model (SPEC-021) gets its boxes
+    placed and is checked, so the saved spec replays the same atlas. Applying it twice changes
+    nothing.
 
     Args:
         spec: The spec as written.
@@ -53,7 +57,8 @@ def resolve_spec(spec: TextureSpec) -> TextureSpec:
         The resolved spec, the one that is executed, reported and saved.
 
     Raises:
-        SpecError: If ``downscale.method`` names no registered downscaler.
+        SpecError: If ``downscale.method`` names no registered downscaler, or a new model does
+            not fit or is not valid.
     """
     tiles = spec.kind is TextureKind.BLOCK
     post = spec.post
@@ -73,6 +78,8 @@ def resolve_spec(spec: TextureSpec) -> TextureSpec:
     if compose is not None and compose.reference is not None:
         guide = compose.reference.model_copy(update={"path": compose.reference.path.absolute()})
         compose = compose.model_copy(update={"reference": guide})
+    if compose is not None and isinstance(compose.model, ModelSpec):
+        compose = compose.model_copy(update={"model": resolve_model(compose.model)})
     return spec.model_copy(
         update={
             "post": post,

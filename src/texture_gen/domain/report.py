@@ -128,3 +128,7 @@ class TextureResult(DomainModel):
     texture_paths: tuple[Path, ...] = Field(description="Generated texture PNGs (one per face).")
     preview_paths: tuple[Path, ...] = Field(description="Preview sheets for review.")
     report: Report = Field(description="Validation report.")
+    model_path: Path | None = Field(
+        default=None,
+        description="Entity painted on a model: the Blockbench project ('<name>.bbmodel').",
+    )

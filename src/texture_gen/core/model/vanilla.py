@@ -163,8 +163,8 @@ def model_info(name: str) -> ModelInfo:
     return ModelInfo(
         name=name,
         texture=vanilla.texture,
-        width=model.texture_width,
-        height=model.texture_height,
+        width=model.atlas[1],
+        height=model.atlas[0],
         parts=tuple(
             PartInfo(
                 name=part.name,

@@ -19,7 +19,7 @@ from texture_gen.core.compose import (
 )
 from texture_gen.core.downscale import get_downscaler
 from texture_gen.core.generators import run_generator
-from texture_gen.core.model import get_model
+from texture_gen.core.model import resolve_model
 from texture_gen.core.postprocess import (
     OutlineMode,
     apply_light,
@@ -93,14 +93,15 @@ def _reference(spec: TextureSpec) -> ReferenceSpec:
 
 
 def entity_model(spec: TextureSpec) -> ModelSpec | None:
-    """The model an entity compose spec paints on (SPEC-020), else ``None``.
+    """The model an entity compose spec paints on (SPEC-020/021), else ``None``.
 
     Raises:
-        SpecError: Unknown model name (the message lists the valid ones).
+        SpecError: Unknown model name (the message lists the valid ones), or a new model that
+            does not fit or is not valid.
     """
     if spec.compose is None or spec.compose.model is None:
         return None
-    return get_model(spec.compose.model).model
+    return resolve_model(spec.compose.model)
 
 
 def _compose(ctx: PipelineContext) -> ComposeSpec:
@@ -305,8 +306,7 @@ class Compose:
         if model is not None:
             material, shade = compose_maps(
                 compose_spec,
-                model.texture_height,
-                model.texture_width,
+                *model.atlas,
                 seed=spec.seed,
                 vanilla=vanilla,
                 reference=ctx.guide,

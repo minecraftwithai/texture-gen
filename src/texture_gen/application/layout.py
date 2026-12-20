@@ -13,6 +13,7 @@ SPEC_SUFFIX = ".spec.json"
 REPORT_SUFFIX = ".report.json"
 PREVIEW_SUFFIX = "_preview.png"
 EMISSIVE_SUFFIX = "_emissive.png"
+BBMODEL_SUFFIX = ".bbmodel"
 
 
 def face_file(name: str, face: Face) -> str:
@@ -41,6 +42,11 @@ class TextureFiles:
     def emissive(self) -> Path:
         """The glowing layer of an entity (``<name>_emissive.png``, SPEC-020)."""
         return self.folder / f"{self.name}{EMISSIVE_SUFFIX}"
+
+    @property
+    def bbmodel(self) -> Path:
+        """The Blockbench project of an entity painted on a model (SPEC-021)."""
+        return self.folder / f"{self.name}{BBMODEL_SUFFIX}"
 
     @property
     def preview(self) -> Path:

@@ -1,5 +1,6 @@
 """``TextureService``: the facade every adapter calls (CLI and MCP behave the same)."""
 
+import json
 import os
 from dataclasses import replace
 from pathlib import Path
@@ -12,7 +13,7 @@ from texture_gen.application.ports import Exporter
 from texture_gen.core.color.presets import get_preset, list_presets
 from texture_gen.core.compose import vanilla_patterns
 from texture_gen.core.generators import list_generators
-from texture_gen.core.model import list_models, model_info
+from texture_gen.core.model import list_models, model_info, resolve_model, to_bbmodel
 from texture_gen.core.patch import apply_patch
 from texture_gen.core.preprocess import list_removers, prepare_reference, register_remover
 from texture_gen.core.preview import block_sheet, entity_sheet, item_sheet
@@ -383,7 +384,18 @@ class TextureService:
         save_png(preview, files.preview)
         _write_text(files.report, report.to_json() + "\n")
         _write_text(files.spec, spec_json(spec))
-        return TextureResult(texture_paths=written, preview_paths=(files.preview,), report=report)
+        model_path = None
+        if spec.compose is not None and spec.compose.model is not None:
+            texture = files.faces(spec)[Face.ALL].read_bytes()
+            project = to_bbmodel(resolve_model(spec.compose.model), texture, spec.name)
+            _write_text(files.bbmodel, json.dumps(project, sort_keys=True, indent=2) + "\n")
+            model_path = files.bbmodel
+        return TextureResult(
+            texture_paths=written,
+            preview_paths=(files.preview,),
+            report=report,
+            model_path=model_path,
+        )
 
 
 def _write_text(path: Path, text: str) -> None:

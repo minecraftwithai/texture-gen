@@ -13,7 +13,7 @@ from pydantic import Field, NonNegativeInt, PositiveFloat, PositiveInt, model_va
 
 from texture_gen.domain.base import DomainModel
 from texture_gen.domain.color import SNAKE_CASE, Color
-from texture_gen.domain.model import PartFace
+from texture_gen.domain.model import ModelSpec, PartFace
 
 PATTERN_PATTERN = r"^(flat|noise|vanilla:(block|item)/[a-z0-9_]+(/[a-z0-9_]+)*)$"
 VANILLA_PATTERN_PREFIX = "vanilla:"
@@ -228,6 +228,7 @@ class LayerSpec(DomainModel):
 
 
 MaterialName = Annotated[str, Field(pattern=SNAKE_CASE)]
+ModelName = Annotated[str, Field(pattern=SNAKE_CASE)]
 
 
 class ReferenceGuide(DomainModel):
@@ -269,12 +270,14 @@ class ComposeSpec(DomainModel):
             "REFERENCE | RESULT row and 'reference_distance' to the report."
         ),
     )
-    model: str | None = Field(
+    model: ModelName | ModelSpec | None = Field(
         default=None,
-        pattern=SNAKE_CASE,
         description=(
-            "Entities (required with kind='entity'): the model to paint, e.g. 'iron_golem', "
-            "'zombie', 'creeper' (see list_models). The atlas takes the model's size."
+            "Entities (required with kind='entity'): the model to paint. A vanilla model by name "
+            "('iron_golem', 'zombie', 'creeper'; see list_models), or a new one: {'parts': "
+            "[{'name': 'body', 'pivot': [0, 12, 0], 'cubes': [{'origin': [-4, 6, -3], "
+            "'size': [8, 12, 6]}]}]}, its boxes placed on the atlas automatically. The atlas "
+            "takes the model's size; a '<name>.bbmodel' for Blockbench is written too."
         ),
     )
     version: str | None = Field(

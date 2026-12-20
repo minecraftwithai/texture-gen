@@ -34,7 +34,7 @@ VIEWS: tuple[tuple[str, float, float], ...] = (
 )
 """``(label, yaw, pitch)`` of the preview views; ``RIGHT`` shows the mob's right side."""
 VIEW_HEIGHT = 160
-"""About how tall (in pixels) the model is drawn in the preview."""
+"""About how large (in pixels) the model's largest side is drawn in the preview."""
 _MARGIN = 2
 
 
@@ -156,10 +156,14 @@ def render_model(
 
 
 def model_scale(model: ModelSpec, target: int = VIEW_HEIGHT) -> int:
-    """Screen pixels per unit so that the model is about ``target`` pixels tall."""
-    tops = [c.origin[1] + c.size[1] + c.inflate for p in model.parts for c in p.cubes]
-    bottoms = [c.origin[1] - c.inflate for p in model.parts for c in p.cubes]
-    return max(1, int(target // max(max(tops) - min(bottoms), 1.0)))
+    """Screen pixels per unit so that the model's largest side is about ``target`` pixels."""
+    cubes = [c for p in model.parts for c in p.cubes]
+    spans = [
+        max(c.origin[axis] + c.size[axis] + c.inflate for c in cubes)
+        - min(c.origin[axis] - c.inflate for c in cubes)
+        for axis in range(3)
+    ]
+    return max(1, int(target // max(*spans, 1.0)))
 
 
 def model_views(atlas: RGBAImage, model: ModelSpec) -> list[Panel]:

@@ -470,3 +470,33 @@ def test_entity_compose_writes_the_emissive_layer(service: TextureService) -> No
     assert int((glow[..., 3] > 0).sum()) == 4
     plain = service.generate(TextureSpec.model_validate(single_part("head") | {"name": "plain"}))
     assert [path.name for path in plain.texture_paths] == ["plain.png"]
+
+
+def test_new_model_round_trip(service: TextureService) -> None:
+    """SPEC-021 CA3 and CA5: a crab (a shape the game has not) with a Blockbench project."""
+    import base64  # noqa: PLC0415
+
+    from helpers.custom_model import crab  # noqa: PLC0415
+
+    result = service.generate(TextureSpec.model_validate(crab()))
+    assert result.report.metrics.uv_coverage == 1.0
+    assert _pixels(result.texture_paths[0]).shape == (32, 64, 4)
+    assert result.model_path is not None
+    assert result.model_path.name == "ruby_crab.bbmodel"
+    project = json.loads(result.model_path.read_text(encoding="utf-8"))
+    source = project["textures"][0]["source"].removeprefix("data:image/png;base64,")
+    assert base64.b64decode(source) == result.texture_paths[0].read_bytes()
+    saved = json.loads((result.model_path.parent / "ruby_crab.spec.json").read_text())
+    cubes = [c for part in saved["compose"]["model"]["parts"] for c in part["cubes"]]
+    assert all(cube["uv"] is not None for cube in cubes)
+    replay = service.generate(TextureSpec.model_validate(saved))
+    assert replay.texture_paths[0].read_bytes() == result.texture_paths[0].read_bytes()
+
+
+def test_vanilla_model_also_gets_a_bbmodel(service: TextureService) -> None:
+    """SPEC-021 CA5."""
+    from helpers.entity import frost_creeper  # noqa: PLC0415
+
+    result = service.generate(TextureSpec.model_validate(frost_creeper()))
+    assert result.model_path is not None
+    assert result.model_path.is_file()

@@ -67,6 +67,11 @@ Two ways, pick by what the user wants:
    details per face (eyes on head/front, with "material" emissive: true to make them glow in
    '<name>_emissive.png'). Regions of a reference fit inside a face, so the user's image can be
    painted on the front of a part. The preview shows the mob in 3D: FRONT | RIGHT | BACK | 3/4.
+   A mob with a NEW shape: compose.model = {"parts": [...]} instead of a name. Each part has a
+   name, a pivot and boxes {"origin": [x, y, z], "size": [w, h, d]} in pixels (y up, feet at
+   y=0, the mob looks to -z, +x is its right; a zombie is 32 tall, its head 8x8x8). Leave "uv"
+   out: the boxes are placed on the atlas for you. Every entity also gets '<name>.bbmodel'
+   (model_path), which opens in Blockbench with the texture on it.
 
 2. A VARIANT of something that exists: mode='vanilla' recolors a texture of the user's game; the
    drawing stays exactly the vanilla one:
@@ -109,16 +114,16 @@ def _tool_errors() -> Iterator[None]:
 def _summary(result: TextureResult) -> str:
     report = json.loads(result.report.to_json())
     metrics = {key: value for key, value in report["metrics"].items() if value is not None}
-    return json.dumps(
-        {
-            "passed": result.report.passed,
-            "metrics": metrics,
-            "issues": report["issues"],
-            "texture_paths": [str(path) for path in result.texture_paths],
-            "preview_path": str(result.preview_paths[0]),
-        },
-        ensure_ascii=False,
-    )
+    summary: dict[str, Any] = {
+        "passed": result.report.passed,
+        "metrics": metrics,
+        "issues": report["issues"],
+        "texture_paths": [str(path) for path in result.texture_paths],
+        "preview_path": str(result.preview_paths[0]),
+    }
+    if result.model_path is not None:
+        summary["model_path"] = str(result.model_path)
+    return json.dumps(summary, ensure_ascii=False)
 
 
 def _with_preview(result: TextureResult) -> CallToolResult:

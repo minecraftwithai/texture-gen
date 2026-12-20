@@ -1,6 +1,6 @@
 # SPEC-021 — Mobs, fase 3: moldes novos e export para o Blockbench
 
-- **Status:** Todo
+- **Status:** Review
 - **Fase:** 3
 - **Depende de:** SPEC-020
 - **Pacotes afetados:** `src/texture_gen/domain/` (`model.py`, `compose.py`, `report.py`),
@@ -49,13 +49,13 @@ def to_bbmodel(model: ModelSpec, texture_png: bytes, name: str) -> dict[str, Any
 - O `.bbmodel` é JSON estável (chaves ordenadas).
 
 ## Critérios de aceite
-- [ ] CA1 `pack_uvs` não sobrepõe faces, respeita UVs explícitos e escolhe o menor atlas da lista.
-- [ ] CA2 `check_model` rejeita nomes repetidos, cubos degenerados, UV fora do atlas, sobreposição e excesso de cubos,
+- [x] CA1 `pack_uvs` não sobrepõe faces, respeita UVs explícitos e escolhe o menor atlas da lista.
+- [x] CA2 `check_model` rejeita nomes repetidos, cubos degenerados, UV fora do atlas, sobreposição e excesso de cubos,
   com mensagens que dizem o que corrigir.
-- [ ] CA3 Spec `compose` com `ModelSpec` gera textura, prévia 3D e report; o `.spec.json` reproduz os bytes.
-- [ ] CA4 `to_bbmodel`: JSON com `format_version 5.0`, um elemento por cubo, um grupo por parte, `uv_offset` igual ao
+- [x] CA3 Spec `compose` com `ModelSpec` gera textura, prévia 3D e report; o `.spec.json` reproduz os bytes.
+- [x] CA4 `to_bbmodel`: JSON com `format_version 5.0`, um elemento por cubo, um grupo por parte, `uv_offset` igual ao
   do molde e a textura embutida que decodifica para o PNG gerado.
-- [ ] CA5 `generate_texture` de entidade (molde vanilla ou novo) devolve `model_path` com o `.bbmodel`.
+- [x] CA5 `generate_texture` de entidade (molde vanilla ou novo) devolve `model_path` com o `.bbmodel`.
 - [ ] CA6 (manual, dev) O `.bbmodel` abre no Blockbench com as caixas e a textura no lugar.
 
 ## Testes
@@ -63,3 +63,14 @@ Unit (empacotador, validação do molde, bbmodel), integração (service e MCP).
 
 ## Notas
 - O sistema de coordenadas do molde já é o do Blockbench (SPEC-020), então o export não converte eixos.
+- 2026-12-20, implementação (Review: falta só o CA6, manual, no Blockbench):
+  - `core/model/pack.py` (`pack_uvs`, `check_model`, `resolve_model`) e `core/model/bbmodel.py` (`to_bbmodel`).
+  - O molde novo é empacotado em `resolve_spec`, então o `.spec.json` já guarda os `uv` e o tamanho do atlas, e
+    reproduzir a spec dá os mesmos bytes.
+  - Com tamanho de atlas dado na spec, o empacotador não troca de tamanho: um `uv` explícito fora dele chega ao
+    `check_model`, que diz qual caixa corrigir.
+  - Faces do Blockbench: `north` = frente (−z), `south` = costas, `east` = direita do mob (+x), `west` = esquerda,
+    `up`/`down`. `from`/`to` sem o `inflate` (o Blockbench aplica o campo `inflate`).
+  - A escala da prévia 3D passou a usar o maior lado do mob (altura, largura ou profundidade): mobs largos e
+    baixos, como o caranguejo dos testes, estouravam o limite de 1024 px da folha.
+  - Moldes vanilla também ganham `.bbmodel` (CA5), o que ajuda a conferir a geometria no Blockbench.

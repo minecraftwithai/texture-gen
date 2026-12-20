@@ -87,7 +87,8 @@ def _check_preview(result: CallToolResult) -> dict[str, Any]:
     assert image.mime_type == "image/png"
     assert base64.b64decode(image.data).startswith(PNG_SIGNATURE)
     summary: dict[str, Any] = json.loads(text.text)
-    assert set(summary) == {"passed", "metrics", "issues", "texture_paths", "preview_path"}
+    expected = {"passed", "metrics", "issues", "texture_paths", "preview_path"}
+    assert set(summary) - {"model_path"} == expected  # model_path: entities (SPEC-021)
     return summary
 
 
@@ -368,3 +369,4 @@ async def test_list_models_tool(server: MCPServer) -> None:
         summary = _check_preview(made)
         assert any(path.endswith("_emissive.png") for path in summary["texture_paths"])
         assert "uv_coverage" in summary["metrics"]
+        assert summary["model_path"].endswith("frost_creeper.bbmodel")

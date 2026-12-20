@@ -11,6 +11,7 @@ from pydantic import Field, NonNegativeInt, PositiveInt, model_validator
 
 from texture_gen.domain.base import DomainModel
 from texture_gen.domain.color import SNAKE_CASE
+from texture_gen.errors import SpecError
 
 # Plain aliases (not ``type``): they stay inline in the JSON Schema, without undocumented $defs.
 Vec3 = tuple[float, float, float]
@@ -47,13 +48,31 @@ class CubeSpec(DomainModel):
 
     origin: Vec3 = Field(description="Minimum corner (x, y, z) of the box, in pixels.")
     size: Size3 = Field(description="Width (x), height (y) and depth (z) of the box, in pixels.")
-    uv: UV = Field(description="Top-left corner (u, v) of the box's layout on the atlas.")
+    uv: UV | None = Field(
+        default=None,
+        description=(
+            "Top-left corner (u, v) of the box's layout on the atlas. Null: placed "
+            "automatically (new models)."
+        ),
+    )
     mirror: bool = Field(
         default=False, description="Mirror the texture (left and right faces swap)."
     )
     inflate: float = Field(
         default=0.0, ge=0.0, description="Grow the box by this much on every side (texture kept)."
     )
+
+    @property
+    def layout(self) -> tuple[int, int]:
+        """``uv``, which must be set (see ``pack_uvs``).
+
+        Raises:
+            SpecError: The box has no ``uv`` yet.
+        """
+        if self.uv is None:
+            msg = "the box has no 'uv': place the model's boxes first (pack_uvs)"
+            raise SpecError(msg)
+        return self.uv
 
 
 class PartSpec(DomainModel):
@@ -74,9 +93,25 @@ class PartSpec(DomainModel):
 class ModelSpec(DomainModel):
     """A model: its parts and the size of the texture atlas they are mapped to."""
 
-    texture_width: PositiveInt = Field(description="Atlas width in pixels.")
-    texture_height: PositiveInt = Field(description="Atlas height in pixels.")
+    texture_width: PositiveInt | None = Field(
+        default=None, description="Atlas width in pixels. Null: the smallest that fits."
+    )
+    texture_height: PositiveInt | None = Field(
+        default=None, description="Atlas height in pixels. Null: the smallest that fits."
+    )
     parts: tuple[PartSpec, ...] = Field(min_length=1, description="The parts of the model.")
+
+    @property
+    def atlas(self) -> tuple[int, int]:
+        """``(height, width)`` of the atlas, which must be set (see ``pack_uvs``).
+
+        Raises:
+            SpecError: The size is not set yet.
+        """
+        if self.texture_height is None or self.texture_width is None:
+            msg = "the model has no atlas size yet: place its boxes first (pack_uvs)"
+            raise SpecError(msg)
+        return self.texture_height, self.texture_width
 
     @model_validator(mode="after")
     def _unique_parts(self) -> Self:

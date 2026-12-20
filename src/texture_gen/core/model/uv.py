@@ -22,7 +22,7 @@ type Mask = NDArray[np.bool_]
 def face_rects(cube: CubeSpec) -> dict[CubeFace, Rect]:
     """The atlas rectangle of every face of ``cube`` (zero-sized faces included)."""
     w, h, d = cube.size
-    u, v = cube.uv
+    u, v = cube.layout
     right: Rect = (u, v + d, d, h)
     left: Rect = (u + d + w, v + d, d, h)
     if cube.mirror:
@@ -40,7 +40,7 @@ def face_rects(cube: CubeSpec) -> dict[CubeFace, Rect]:
 def sides_rect(cube: CubeSpec) -> Rect:
     """The four sides as one strip (right, front, left, back), as laid out on the atlas."""
     w, h, d = cube.size
-    u, v = cube.uv
+    u, v = cube.layout
     return (u, v + d, 2 * d + 2 * w, h)
 
 
@@ -71,19 +71,20 @@ def part_mask(part: PartSpec, height: int, width: int) -> Mask:
 
 def uv_mask(model: ModelSpec) -> Mask:
     """Atlas pixels covered by some face of the model."""
-    mask = np.zeros((model.texture_height, model.texture_width), dtype=bool)
+    mask = np.zeros(model.atlas, dtype=bool)
     for part in model.parts:
-        mask |= part_mask(part, model.texture_height, model.texture_width)
+        mask |= part_mask(part, *model.atlas)
     return mask
 
 
 def outside_atlas(model: ModelSpec) -> list[str]:
     """``'part[cube].face'`` of every face that does not fit inside the atlas."""
+    height, width = model.atlas
     bad = []
     for part in model.parts:
         for index, cube in enumerate(part.cubes):
             for face, (u, v, w, h) in face_rects(cube).items():
-                if w and h and (u + w > model.texture_width or v + h > model.texture_height):
+                if w and h and (u + w > width or v + h > height):
                     bad.append(f"{part.name}[{index}].{face}")
     return bad
 
@@ -100,10 +101,7 @@ def overlapping_faces(model: ModelSpec) -> list[tuple[str, str]]:
         if not part.overlay
         for index, cube in enumerate(part.cubes)
     ]
-    masks = [
-        part_mask(PartSpec(name="x", cubes=(cube,)), model.texture_height, model.texture_width)
-        for _, cube in cubes
-    ]
+    masks = [part_mask(PartSpec(name="x", cubes=(cube,)), *model.atlas) for _, cube in cubes]
     pairs = []
     for i, (name_a, cube_a) in enumerate(cubes):
         for j in range(i + 1, len(cubes)):
@@ -116,10 +114,10 @@ def overlapping_faces(model: ModelSpec) -> list[tuple[str, str]]:
 
 def solid_mask(model: ModelSpec) -> Mask:
     """Atlas pixels of the faces that must be painted (parts that are not overlays)."""
-    mask = np.zeros((model.texture_height, model.texture_width), dtype=bool)
+    mask = np.zeros(model.atlas, dtype=bool)
     for part in model.parts:
         if not part.overlay:
-            mask |= part_mask(part, model.texture_height, model.texture_width)
+            mask |= part_mask(part, *model.atlas)
     return mask
 
 
