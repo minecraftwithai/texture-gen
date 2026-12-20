@@ -140,5 +140,5 @@ integração (service e MCP) e golden.
     materiais muda ao recarregar.
   - O ruído (`noise`) também é normalizado pelos percentis 2–98; sem isso o fBm fica perto de 0.5 e o material sai
     quase liso.
-  - Visto na revisão dos goldens: com `hue_shift` 0.08 o tom claro de vermelhos puxa para laranja; para rubi, 0.03.
-    Fica como dica nas instruções? Não: o padrão continua o da SPEC-002; os exemplos usam 0.03.
+  - Visto na revisão dos goldens: com `hue_shift` 0.08 o tom claro de vermelhos puxa para laranja. O padrão continua
+    o da SPEC-002; os exemplos de rubi usam 0.03.
