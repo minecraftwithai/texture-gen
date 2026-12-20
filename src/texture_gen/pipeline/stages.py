@@ -8,6 +8,7 @@ import numpy as np
 
 from texture_gen.core.color import resolve_palette
 from texture_gen.core.color.quantize import ALPHA_THRESHOLD
+from texture_gen.core.compose import compose, compose_palette, vanilla_patterns
 from texture_gen.core.downscale import get_downscaler
 from texture_gen.core.generators import run_generator
 from texture_gen.core.postprocess import (
@@ -103,9 +104,15 @@ class ResolvePalette:
     name: str = "resolve_palette"
 
     def __call__(self, ctx: PipelineContext) -> PipelineContext:
-        """Resolve ``spec.palette`` (extraction uses the prepared reference)."""
+        """Resolve ``spec.palette`` (extraction uses the prepared reference).
+
+        In mode='compose' the palette is the materials' ramps (SPEC-018).
+        """
         spec = ctx.spec
-        palette = resolve_palette(spec.palette, ctx.source)
+        if spec.compose is not None:
+            palette = compose_palette(spec.compose)
+        else:
+            palette = resolve_palette(spec.palette, ctx.source)
         if spec.post.outline == "single" and spec.post.outline_color is not None:
             palette = Palette(ramps=(*palette.ramps, (spec.post.outline_color,)))
         return replace(ctx, palette=palette)
@@ -202,6 +209,31 @@ class Recolor:
         """Apply the recolor rules; the drawing stays the vanilla one."""
         rules = _vanilla(ctx.spec).recolor
         return replace(ctx, faces={Face.ALL: recolor(ctx.require_source(), rules, ctx.base)})
+
+
+@dataclass(frozen=True)
+class Compose:
+    """Paint ``spec.compose`` (SPEC-018) on a ``size × size`` canvas (face ``all``).
+
+    Attributes:
+        load_vanilla: Reads the vanilla textures of ``'vanilla:'`` patterns.
+    """
+
+    load_vanilla: VanillaLoader = no_vanilla
+    name: str = "compose"
+
+    def __call__(self, ctx: PipelineContext) -> PipelineContext:
+        """Load the pattern textures, then compose the layers."""
+        spec = ctx.spec
+        if spec.compose is None:
+            msg = "mode='compose' requires 'compose' with materials and layers"
+            raise SpecError(msg)
+        version = spec.compose.version
+        vanilla = {
+            name: self.load_vanilla(name, version) for name in vanilla_patterns(spec.compose)
+        }
+        img = compose(spec.compose, spec.size, spec.size, seed=spec.seed, vanilla=vanilla)
+        return replace(ctx, faces={Face.ALL: img})
 
 
 @dataclass(frozen=True)

@@ -5,6 +5,7 @@ from texture_gen.domain.types import Mode, TextureKind
 from texture_gen.pipeline.pipeline import Pipeline
 from texture_gen.pipeline.stage import Stage
 from texture_gen.pipeline.stages import (
+    Compose,
     Downscale,
     Generate,
     ImageLoader,
@@ -42,6 +43,8 @@ def build_pipeline(
     - describe+block: palette → generate (per face) → post (orphans, clamp) → validate → preview
     - describe+item: palette → rasterize shape → post → validate → preview
     - vanilla (item or block): load vanilla → recolor → validate → preview (no palette, no post)
+    - compose (item or block): palette (material ramps) → compose → post (no extra light) →
+      validate → preview
 
     Args:
         spec: The resolved spec (see :func:`resolve_spec`).
@@ -53,6 +56,9 @@ def build_pipeline(
     """
     if spec.mode is Mode.VANILLA:
         return Pipeline((LoadVanilla(load_vanilla), Recolor(), *_review()))
+    if spec.mode is Mode.COMPOSE:
+        made = (Compose(load_vanilla), PostProcess(light=False, seamless=True))
+        return Pipeline((ResolvePalette(), *made, *_review()))
     make: tuple[Stage, ...]
     match spec.mode, spec.kind:
         case Mode.REFERENCE, TextureKind.ITEM:

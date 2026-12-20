@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from texture_gen.application.layout import TextureFiles, sidecar_candidates, spec_json
 from texture_gen.application.ports import Exporter
 from texture_gen.core.color.presets import get_preset, list_presets
+from texture_gen.core.compose import vanilla_patterns
 from texture_gen.core.generators import list_generators
 from texture_gen.core.patch import apply_patch
 from texture_gen.core.preprocess import list_removers, register_remover
@@ -111,7 +112,7 @@ class TextureService:
             GenerationError: A pipeline stage failed; ``stage`` names it.
             ExportError: A file cannot be written.
         """
-        resolved = resolve_spec(self._pin_vanilla(spec))
+        resolved = resolve_spec(self._pin_compose(self._pin_vanilla(spec)))
         pipeline = build_pipeline(
             resolved, load_image=load_image, load_vanilla=self._vanilla.read_texture
         )
@@ -289,6 +290,14 @@ class TextureService:
         return spec.model_copy(
             update={"vanilla": spec.vanilla.model_copy(update={"version": version})}
         )
+
+    def _pin_compose(self, spec: TextureSpec) -> TextureSpec:
+        """Fix ``compose.version`` when a material draws from a vanilla texture (SPEC-018)."""
+        compose = spec.compose
+        if compose is None or compose.version or not vanilla_patterns(compose):
+            return spec
+        version = self._vanilla.resolve_version(None)
+        return spec.model_copy(update={"compose": compose.model_copy(update={"version": version})})
 
     @staticmethod
     def _sidecar(texture: Path) -> TextureSpec:

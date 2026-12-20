@@ -312,3 +312,16 @@ async def test_missing_vanilla_texture_is_a_tool_error(vanilla_server: MCPServer
         result = await client.call_tool("get_vanilla_texture", {"texture": "block/ruby_ore"})
     assert result.is_error
     assert "list_vanilla_textures" in _text(result)
+
+
+async def test_compose_through_mcp(server: MCPServer) -> None:
+    """SPEC-018 CA9."""
+    from helpers.compose import GEM_ITEM  # noqa: PLC0415
+
+    async with Client(server) as client:
+        assert client.instructions is not None
+        assert "mode='compose'" in client.instructions
+        assert "vanilla:block/" in client.instructions
+        made = await client.call_tool("generate_texture", {"spec": GEM_ITEM})
+        _check_preview(made)
+        assert json.loads(_text(made))["passed"]

@@ -1,0 +1,190 @@
+"""Paint a ``ComposeSpec``: layers of shapes over a (material, shade) index map, then colors."""
+
+from collections.abc import Mapping
+
+import numpy as np
+from numpy.typing import NDArray
+
+from texture_gen.core.compose.materials import (
+    material_ramp,
+    material_rng,
+    pattern_field,
+    pattern_levels,
+    vanilla_texture_of,
+)
+from texture_gen.core.compose.rasterize import Mask, rasterize
+from texture_gen.domain.color import Palette
+from texture_gen.domain.compose import ComposeSpec, LayerSpec
+from texture_gen.domain.types import RGBAImage
+from texture_gen.errors import SpecError
+
+type IntMap = NDArray[np.int16]
+
+NO_MATERIAL = -1
+_THIRD = 1.0 / 3.0
+
+
+def vanilla_patterns(spec: ComposeSpec) -> list[str]:
+    """The vanilla textures the materials draw from, without repeats, in material order."""
+    names = (vanilla_texture_of(material) for material in spec.materials.values())
+    return list(dict.fromkeys(name for name in names if name is not None))
+
+
+def compose_palette(spec: ComposeSpec) -> Palette:
+    """The palette of a composed texture: one ramp per material, in material order."""
+    return Palette(ramps=tuple(material_ramp(m) for m in spec.materials.values()))
+
+
+def mirrored(mask: Mask, mirror: str) -> Mask:
+    """``mask`` plus its mirror image (``'x'``: left-right, ``'y'``: top-bottom)."""
+    match mirror:
+        case "x":
+            return mask | mask[:, ::-1]
+        case "y":
+            return mask | mask[::-1, :]
+        case _:
+            return mask
+
+
+def _shifted(mask: Mask, dy: int, dx: int) -> Mask:
+    """``mask`` moved by ``(dy, dx)``; what enters from the border is False."""
+    out = np.zeros_like(mask)
+    h, w = mask.shape
+    out[max(dy, 0) : h + min(dy, 0), max(dx, 0) : w + min(dx, 0)] = mask[
+        max(-dy, 0) : h + min(-dy, 0), max(-dx, 0) : w + min(-dx, 0)
+    ]
+    return out
+
+
+def shading_offsets(mask: Mask, shading: str) -> IntMap:
+    """Shade offset (-1, 0 or +1) of each pixel of ``mask``; the light comes from the top left.
+
+    ``bevel``: +1 on the top/left edge, -1 on the bottom/right edge (corners touching both stay).
+    ``dome``: +1 in the top-left third of the shape's box (along the diagonal), -1 in the
+    bottom-right third.
+    """
+    offsets = np.zeros(mask.shape, dtype=np.int16)
+    if shading == "bevel":
+        lit = mask & (~_shifted(mask, 1, 0) | ~_shifted(mask, 0, 1))
+        dark = mask & (~_shifted(mask, -1, 0) | ~_shifted(mask, 0, -1))
+        offsets[lit & ~dark] = 1
+        offsets[dark & ~lit] = -1
+    elif shading == "dome" and mask.any():
+        ys, xs = np.nonzero(mask)
+        cy, cx = (ys.min() + ys.max()) / 2, (xs.min() + xs.max()) / 2
+        half_h, half_w = max((ys.max() - ys.min()) / 2, 0.5), max((xs.max() - xs.min()) / 2, 0.5)
+        t = ((xs - cx) / half_w + (ys - cy) / half_h) / 2
+        values = np.where(t < -_THIRD, 1, np.where(t > _THIRD, -1, 0)).astype(np.int16)
+        offsets[ys, xs] = values
+    return offsets
+
+
+def layer_mask(layer: LayerSpec, height: int, width: int) -> Mask:
+    """Pixels a layer covers on the canvas (its shape and, if any, the mirror image)."""
+    return mirrored(rasterize(layer.shape, height, width), layer.mirror)
+
+
+def paint_layers(
+    spec: ComposeSpec,
+    masks: list[Mask],
+    levels: Mapping[str, IntMap],
+    shape: tuple[int, int],
+) -> tuple[IntMap, IntMap]:
+    """Paint every layer in order over an index map.
+
+    Args:
+        spec: The compose spec.
+        masks: The mask of each layer (same order as ``spec.layers``).
+        levels: Pattern shade index of each material over the canvas.
+        shape: Canvas ``(height, width)``.
+
+    Returns:
+        ``(material, shade)`` index maps; material ``NO_MATERIAL`` is transparent.
+
+    Raises:
+        SpecError: A layer covers no pixel.
+    """
+    names = list(spec.materials)
+    material = np.full(shape, NO_MATERIAL, dtype=np.int16)
+    shade = np.zeros(shape, dtype=np.int16)
+    for index, (layer, mask) in enumerate(zip(spec.layers, masks, strict=True)):
+        if not mask.any():
+            msg = (
+                f"layers[{index}] covers no pixel: its shape is outside the canvas "
+                f"({shape[1]}x{shape[0]}) or too small"
+            )
+            raise SpecError(msg)
+        if layer.erase or layer.material is None:
+            material[mask] = NO_MATERIAL
+            continue
+        top = spec.materials[layer.material].shades - 1
+        offsets = shading_offsets(mask, layer.shading)
+        material[mask] = names.index(layer.material)
+        shade[mask] = np.clip(levels[layer.material][mask] + offsets[mask], 0, top)
+    return material, shade
+
+
+def material_levels(
+    spec: ComposeSpec,
+    height: int,
+    width: int,
+    *,
+    seed: int,
+    vanilla: Mapping[str, RGBAImage],
+) -> dict[str, IntMap]:
+    """Pattern shade index of every material over the canvas.
+
+    Raises:
+        SpecError: A ``'vanilla:'`` pattern whose texture is missing from ``vanilla``.
+    """
+    levels: dict[str, IntMap] = {}
+    for name, material in spec.materials.items():
+        texture = vanilla_texture_of(material)
+        if texture is not None and texture not in vanilla:
+            msg = (
+                f"material {name!r}: the vanilla texture {texture!r} of its pattern was not loaded"
+            )
+            raise SpecError(msg)
+        source = None if texture is None else vanilla[texture]
+        field = pattern_field(material, height, width, material_rng(seed, name), source)
+        levels[name] = pattern_levels(material, field)
+    return levels
+
+
+def colorize(spec: ComposeSpec, material: IntMap, shade: IntMap) -> RGBAImage:
+    """Turn ``(material, shade)`` maps into an RGBA image (transparent where no material)."""
+    out = np.zeros((*material.shape, 4), dtype=np.uint8)
+    for index, mat in enumerate(spec.materials.values()):
+        ramp = np.array([color.rgba for color in material_ramp(mat)], dtype=np.uint8)
+        where = material == index
+        out[where] = ramp[shade[where]]
+    return out
+
+
+def compose(
+    spec: ComposeSpec,
+    height: int,
+    width: int,
+    *,
+    seed: int,
+    vanilla: Mapping[str, RGBAImage],
+) -> RGBAImage:
+    """Draw ``spec`` on a ``height × width`` canvas.
+
+    Args:
+        spec: Materials and layers.
+        height: Canvas height.
+        width: Canvas width.
+        seed: The spec seed (noise patterns).
+        vanilla: The textures named by ``'vanilla:'`` patterns (see :func:`vanilla_patterns`).
+
+    Returns:
+        The RGBA texture: every visible color is a shade of a material ramp.
+
+    Raises:
+        SpecError: A layer covers no pixel, or a vanilla pattern texture is missing.
+    """
+    levels = material_levels(spec, height, width, seed=seed, vanilla=vanilla)
+    masks = [layer_mask(layer, height, width) for layer in spec.layers]
+    material, shade = paint_layers(spec, masks, levels, (height, width))
+    return colorize(spec, material, shade)

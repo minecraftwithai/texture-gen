@@ -1,6 +1,6 @@
 # SPEC-018 — Criação por camadas e materiais vanilla (`mode='compose'`)
 
-- **Status:** Todo
+- **Status:** Done
 - **Fase:** 3
 - **Depende de:** SPEC-002, SPEC-007, SPEC-008, SPEC-009, SPEC-011, SPEC-016
 - **Absorve:** as camadas livres da SPEC-006 (os templates de item continuam lá)
@@ -109,19 +109,19 @@ def compose(spec: ComposeSpec, height: int, width: int, *, seed: int,
 - Tamanho: `size` (16/32/64) define a tela de item e bloco; coordenadas fora de `[0, size]` são recortadas.
 
 ## Critérios de aceite
-- [ ] CA1 Spec `compose` válida para item e bloco; erros de validação acionáveis (material inexistente, camada sem
+- [x] CA1 Spec `compose` válida para item e bloco; erros de validação acionáveis (material inexistente, camada sem
   material, `pattern` inválido, `compose` sem `mode='compose'`).
-- [ ] CA2 Rasterização: `rect` cobre exatamente `w×h`; `ellipse`, `polygon` e `line` são determinísticas, recortam
+- [x] CA2 Rasterização: `rect` cobre exatamente `w×h`; `ellipse`, `polygon` e `line` são determinísticas, recortam
   na borda e a área do polígono fica a ±1 px da analítica; `pixels` pinta só os pontos.
-- [ ] CA3 Toda cor da textura pertence à rampa de algum material (paleta 100%).
-- [ ] CA4 `pattern='vanilla:block/cobblestone'` reproduz o desenho: a ordem de luminosidade dos pixels segue a da
+- [x] CA3 Toda cor da textura pertence à rampa de algum material (paleta 100%).
+- [x] CA4 `pattern='vanilla:block/cobblestone'` reproduz o desenho: a ordem de luminosidade dos pixels segue a da
   textura vanilla (correlação de postos > 0.8 com `pattern_strength=1`).
-- [ ] CA5 `mirror='x'` gera silhueta simétrica; `erase` deixa transparente; camadas posteriores cobrem as anteriores.
-- [ ] CA6 `bevel`/`dome`: o canto de cima à esquerda da forma é mais claro que o de baixo à direita.
-- [ ] CA7 Pipeline item: contorno e órfãos do pós-processamento; bloco: seamless. Report sem erros nos exemplos.
-- [ ] CA8 Determinismo: a mesma spec gera os mesmos bytes; `.spec.json` reproduz a textura.
-- [ ] CA9 MCP: `generate_texture` aceita `compose`; as instruções explicam o modo com um exemplo de bloco e de item.
-- [ ] CA10 Golden de um bloco e de um item compostos, revisados visualmente.
+- [x] CA5 `mirror='x'` gera silhueta simétrica; `erase` deixa transparente; camadas posteriores cobrem as anteriores.
+- [x] CA6 `bevel`/`dome`: o canto de cima à esquerda da forma é mais claro que o de baixo à direita.
+- [x] CA7 Pipeline item: contorno e órfãos do pós-processamento; bloco: seamless. Report sem erros nos exemplos.
+- [x] CA8 Determinismo: a mesma spec gera os mesmos bytes; `.spec.json` reproduz a textura.
+- [x] CA9 MCP: `generate_texture` aceita `compose`; as instruções explicam o modo com um exemplo de bloco e de item.
+- [x] CA10 Golden de um bloco e de um item compostos, revisados visualmente.
 
 ## Testes
 Unit (domínio, rasterização, materiais, compose), propriedade (Hypothesis: paleta, tamanho, determinismo), pipeline,
@@ -132,3 +132,13 @@ integração (service e MCP) e golden.
   grade da prévia, e a SPEC-020 reaproveita as mesmas formas dentro das faces de um molde.
 - Decisão: o sombreamento é por nível da rampa (não por luz pós-pintura), para nunca sair da paleta e para o desenho do
   material e a luz não brigarem.
+- 2026-12-20, implementação:
+  - `core/compose/` (`rasterize.py`, `materials.py`, `paint.py`); etapa `Compose` e pipeline `compose`; a paleta
+    resolvida são as rampas dos materiais. `ComposeSpec.version` fixa a versão dos padrões `vanilla:` (o service a
+    preenche, como no modo vanilla).
+  - O rng de cada material vem de `(seed, crc32(nome))`, não da posição: o `.spec.json` ordena as chaves e a ordem dos
+    materiais muda ao recarregar.
+  - O ruído (`noise`) também é normalizado pelos percentis 2–98; sem isso o fBm fica perto de 0.5 e o material sai
+    quase liso.
+  - Visto na revisão dos goldens: com `hue_shift` 0.08 o tom claro de vermelhos puxa para laranja; para rubi, 0.03.
+    Fica como dica nas instruções? Não: o padrão continua o da SPEC-002; os exemplos usam 0.03.

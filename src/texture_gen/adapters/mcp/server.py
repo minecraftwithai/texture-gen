@@ -33,34 +33,48 @@ INSTRUCTIONS = """\
 Makes Minecraft (Java) textures that look like part of the game: you write a TextureSpec, the
 tool draws it and returns a preview sheet you can see.
 
-Default for mod content: start from the closest VANILLA texture of the user's game and recolor it
-(mode='vanilla'). The drawing stays exactly the vanilla one, only the colors change:
-- ore: texture 'block/<x>_ore' (e.g. block/diamond_ore) with base 'block/stone' (or
-  'block/deepslate_<x>_ore' with base 'block/deepslate'), recolor [{"to": "<ore color>"}];
-- tool or weapon: 'item/diamond_<tool>' with recolor [{"source": "<blade color>", "to": ...}]
-  (take the source color from get_vanilla_texture, so the handle keeps its color);
-- gem or ingot: 'item/diamond', 'item/emerald', 'item/iron_ingot', ...
-- mob variant: kind='entity' with texture 'entity/<mob>/<mob>' (e.g. entity/zombie/zombie). The
-  atlas keeps its vanilla size (64x32, 64x64...). Recolor with one rule per part:
-  [{"source": "<skin color>", "to": ...}, {"source": "<shirt color>", "to": ...}], taking the
-  source colors from get_vanilla_texture; add "area": [x, y, width, height] (read on the preview's
-  8 px grid) to limit a rule to one region. Its spawn egg is an item: 'item/<mob>_spawn_egg'.
-  Mobs from scratch (new shapes, geometry) are not available yet.
-Find names with list_vanilla_textures and look at one with get_vanilla_texture. If the game is not
-found, ask the user before calling download_minecraft (official client from Mojang, ~40 MB).
+Two ways, pick by what the user wants:
 
-If the request is vague, follow the images the user sent and the vanilla style. Make a texture
-from scratch (mode='describe' generators, or mode='reference' from a picture with convert_image)
-only when the user asks for it.
+1. Something NEW (a block, item or mob that does not exist, often from images the user sent):
+   mode='compose'. You place shapes; the tool fills them with materials in the vanilla style.
+   - materials: {"stone": {"color": "#7a7a7a", "pattern": "vanilla:block/cobblestone"},
+     "ruby": {"color": "#b3283a", "shades": 4}}. A 'vanilla:<texture>' pattern borrows the light
+     and dark drawing of a game texture (cracks: block/cobblestone, grain: block/oak_planks, metal:
+     block/iron_block, crystal: block/amethyst_block); 'noise' gives soft variation; 'flat' none.
+   - layers, painted in order: {"shape": {...}, "material": "ruby", "shading": "dome"}. Shapes in
+     texture pixels: fill, rect {x, y, width, height}, ellipse {cx, cy, rx, ry} (8, 8 = middle of
+     16 px), polygon {points}, line {points, width} (through pixel centers), pixels {points}.
+     shading 'bevel' or 'dome' lights the top left; mirror 'x' for symmetric items; erase: true
+     cuts holes.
+   - block: start with a 'fill' layer (it tiles); item: draw the silhouette (outline is added).
+   Example block: {"name": "ruby_bricks", "kind": "block", "mode": "compose", "compose":
+   {"materials": {...}, "layers": [{"material": "stone"}, {"shape": {"type": "rect", "x": 4,
+   "y": 4, "width": 8, "height": 8}, "material": "ruby", "shading": "bevel"}]}}.
+   Example item: an ellipse of 'ruby' with shading 'dome' plus a few light 'pixels' for the shine.
+   Set post.remove_orphans to false to keep single-pixel details (eyes, sparkles).
 
-Flow: pick the vanilla base -> generate_texture -> look at the preview (the last row compares
-VANILLA and NEW) and read the report -> adjust the spec (same spec = same texture) or
-patch_texture single pixels; at most ~3 rounds before showing the user. The PNGs are in the work
-dir (texture_paths); copy them into assets/<modid>/textures/.
+2. A VARIANT of something that exists: mode='vanilla' recolors a texture of the user's game; the
+   drawing stays exactly the vanilla one:
+   - ore: texture 'block/<x>_ore' (e.g. block/diamond_ore) with base 'block/stone' (or
+     'block/deepslate_<x>_ore' with base 'block/deepslate'), recolor [{"to": "<ore color>"}];
+   - tool or weapon: 'item/diamond_<tool>' with recolor [{"source": "<blade color>", "to": ...}]
+     (take the source color from get_vanilla_texture, so the handle keeps its color);
+   - gem or ingot: 'item/diamond', 'item/emerald', 'item/iron_ingot', ...
+   - mob variant: kind='entity' with texture 'entity/<mob>/<mob>' (e.g. entity/zombie/zombie);
+     one recolor rule per part, with "area": [x, y, width, height] read on the preview's 8 px
+     grid to limit a rule to one region. Its spawn egg is an item: 'item/<mob>_spawn_egg'.
 
-Style when drawing from scratch: 16x16, light from the top left, 3 to 5 shades per material with
-a hue shift, item outline darker than the base color (never pure black), no orphan pixels,
-readable silhouette, blocks that tile.
+Find vanilla names with list_vanilla_textures and look at one with get_vanilla_texture (use them as
+style references for compose too). If the game is not found, ask the user before calling
+download_minecraft (official client from Mojang, ~40 MB).
+
+Flow: generate_texture -> look at the preview and read the report -> adjust the spec (same spec =
+same texture) or patch_texture single pixels; at most ~3 rounds before showing the user. The PNGs
+are in the work dir (texture_paths); copy them into assets/<modid>/textures/.
+
+Style: 16x16, light from the top left, 3 to 5 shades per material with a hue shift, item outline
+darker than the base color (never pure black), no orphan pixels, readable silhouette, blocks that
+tile.
 """
 
 type Size = Literal[16, 32, 64]

@@ -12,6 +12,7 @@ from pydantic import Field, ValidationInfo, field_validator, model_validator
 
 from texture_gen.domain.base import DomainModel
 from texture_gen.domain.color import SNAKE_CASE, Color, PaletteSpec
+from texture_gen.domain.compose import ComposeSpec
 from texture_gen.domain.types import Face, LightDirection, Mode, TextureKind
 from texture_gen.domain.vanilla import ENTITY_PREFIX, VanillaSpec
 
@@ -185,8 +186,8 @@ class ExportSpec(DomainModel):
 class TextureSpec(DomainModel):
     """Specification of one Minecraft texture: what to make and how.
 
-    Rules: mode='reference' needs 'reference'; mode='vanilla' needs 'vanilla'. mode='describe'
-    needs 'faces' for blocks and 'shape' for items.
+    Rules: mode='reference' needs 'reference'; mode='vanilla' needs 'vanilla'; mode='compose'
+    needs 'compose'. mode='describe' needs 'faces' for blocks and 'shape' for items.
     """
 
     name: str = Field(
@@ -211,8 +212,9 @@ class TextureSpec(DomainModel):
     )
     mode: Mode = Field(
         description=(
-            "'describe': procedural generation; 'reference': convert an image; 'vanilla': "
-            "recolor a texture of the installed Minecraft (best for mod content)."
+            "'compose': draw something new from layers of shapes and materials (best for new "
+            "blocks and items); 'vanilla': recolor a texture of the installed Minecraft (best for "
+            "variants); 'describe': procedural generation; 'reference': convert an image."
         )
     )
     reference: ReferenceSpec | None = Field(
@@ -226,6 +228,11 @@ class TextureSpec(DomainModel):
         description=(
             "Vanilla texture to recolor. Required when mode='vanilla', not allowed otherwise."
         ),
+    )
+    compose: ComposeSpec | None = Field(
+        default=None,
+        validate_default=True,
+        description="Layers and materials. Required when mode='compose', not allowed otherwise.",
     )
     downscale: DownscaleSpec = Field(
         default_factory=DownscaleSpec, description="Downscaling of the reference image."
@@ -298,6 +305,24 @@ class TextureSpec(DomainModel):
             _check_entity_prefix("texture", value.texture, kind)
             if value.base is not None:
                 _check_entity_prefix("base", value.base, kind)
+        return value
+
+    @field_validator("compose")
+    @classmethod
+    def _compose_matches_mode(
+        cls, value: ComposeSpec | None, info: ValidationInfo
+    ) -> ComposeSpec | None:
+        mode = info.data.get("mode")
+        if mode is Mode.COMPOSE and value is None:
+            msg = (
+                "mode='compose' requires 'compose', e.g. {'materials': {'stone': {'color': "
+                "'#7a7a7a', 'pattern': 'vanilla:block/cobblestone'}}, 'layers': "
+                "[{'material': 'stone'}]}"
+            )
+            raise ValueError(msg)
+        if mode is not Mode.COMPOSE and value is not None:
+            msg = "'compose' is only used with mode='compose'; remove it or change the mode"
+            raise ValueError(msg)
         return value
 
     @field_validator("faces")

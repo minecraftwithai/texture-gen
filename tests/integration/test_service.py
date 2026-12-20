@@ -395,3 +395,28 @@ def test_download_goes_through_the_library(tmp_path: Path) -> None:
     assert result.version == "1.0"
     assert result.path.is_file()
     assert url.startswith("https://piston-data.mojang.com/")
+
+
+def test_compose_block_pins_the_version_and_reproduces(vanilla_service: TextureService) -> None:
+    """SPEC-018 CA7/CA8: compose with a vanilla pattern, pinned version, byte-for-byte replay."""
+    from helpers.compose import STONE_BLOCK, compose_spec  # noqa: PLC0415
+
+    first = vanilla_service.generate(compose_spec(STONE_BLOCK))
+    assert first.report.spec is not None
+    assert first.report.spec.compose is not None
+    assert first.report.spec.compose.version == "2.0"
+    assert first.report.passed
+    saved = first.texture_paths[0].with_name("ruby_bricks.spec.json")
+    replay = vanilla_service.generate(TextureSpec.model_validate_json(saved.read_text("utf-8")))
+    assert replay.texture_paths[0].read_bytes() == first.texture_paths[0].read_bytes()
+
+
+def test_compose_item_without_vanilla_patterns_needs_no_game(service: TextureService) -> None:
+    from helpers.compose import GEM_ITEM, compose_spec  # noqa: PLC0415
+
+    result = service.generate(compose_spec(GEM_ITEM))
+    assert result.report.passed
+    assert result.report.spec is not None
+    assert result.report.spec.compose is not None
+    assert result.report.spec.compose.version is None
+    assert _pixels(result.texture_paths[0]).shape == (16, 16, 4)
