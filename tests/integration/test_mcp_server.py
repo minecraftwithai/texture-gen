@@ -33,6 +33,7 @@ TOOLS = {
     "get_vanilla_texture",
     "download_minecraft",
     "analyze_reference",
+    "list_models",
 }
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 ORE: dict[str, Any] = {
@@ -349,3 +350,21 @@ async def test_analyze_reference_tool(server: MCPServer, dirs: tuple[Path, Path]
         assert "reference_distance" in json.loads(_text(made))["metrics"]
         outside = await client.call_tool("analyze_reference", {"image_path": "/etc/hosts"})
         assert outside.is_error
+
+
+async def test_list_models_tool(server: MCPServer) -> None:
+    """SPEC-020 CA8."""
+    from helpers.entity import frost_creeper  # noqa: PLC0415
+
+    async with Client(server) as client:
+        assert client.instructions is not None
+        assert "compose.model" in client.instructions
+        result = await client.call_tool("list_models", {})
+        assert not result.is_error, _text(result)
+        models = json.loads(_text(result))
+        assert [m["name"] for m in models] == ["creeper", "iron_golem", "zombie"]
+        assert models[0]["parts"][0]["cubes"][0]["faces"]["front"] == [8, 8, 8, 8]
+        made = await client.call_tool("generate_texture", {"spec": frost_creeper()})
+        summary = _check_preview(made)
+        assert any(path.endswith("_emissive.png") for path in summary["texture_paths"])
+        assert "uv_coverage" in summary["metrics"]

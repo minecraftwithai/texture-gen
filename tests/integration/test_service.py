@@ -445,3 +445,28 @@ def test_guided_compose_reproduces(service: TextureService, tmp_path: Path) -> N
     saved = first.texture_paths[0].with_name("disc_gem.spec.json")
     replay = service.generate(TextureSpec.model_validate_json(saved.read_text("utf-8")))
     assert replay.texture_paths[0].read_bytes() == first.texture_paths[0].read_bytes()
+
+
+def test_models_list_the_face_rectangles(service: TextureService) -> None:
+    """SPEC-020 CA8."""
+    models = {info.name: info for info in service.models()}
+    assert sorted(models) == ["creeper", "iron_golem", "zombie"]
+    creeper = models["creeper"]
+    assert (creeper.width, creeper.height, creeper.texture) == (64, 32, "entity/creeper/creeper")
+    head = next(part for part in creeper.parts if part.name == "head")
+    assert head.cubes[0].faces["front"] == (8, 8, 8, 8)
+    assert head.cubes[0].sides == (0, 8, 32, 8)
+
+
+def test_entity_compose_writes_the_emissive_layer(service: TextureService) -> None:
+    """SPEC-020 CA6 through the service."""
+    from helpers.entity import frost_creeper, single_part  # noqa: PLC0415
+
+    result = service.generate(TextureSpec.model_validate(frost_creeper()))
+    names = [path.name for path in result.texture_paths]
+    assert names == ["frost_creeper.png", "frost_creeper_emissive.png"]
+    assert _pixels(result.texture_paths[0]).shape == (32, 64, 4)
+    glow = _pixels(result.texture_paths[1])
+    assert int((glow[..., 3] > 0).sum()) == 4
+    plain = service.generate(TextureSpec.model_validate(single_part("head") | {"name": "plain"}))
+    assert [path.name for path in plain.texture_paths] == ["plain.png"]

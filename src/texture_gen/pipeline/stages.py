@@ -9,13 +9,17 @@ import numpy as np
 from texture_gen.core.color import resolve_palette
 from texture_gen.core.color.quantize import ALPHA_THRESHOLD
 from texture_gen.core.compose import (
+    colorize,
     compose,
+    compose_maps,
     compose_palette,
+    emissive_layer,
     resolve_references,
     vanilla_patterns,
 )
 from texture_gen.core.downscale import get_downscaler
 from texture_gen.core.generators import run_generator
+from texture_gen.core.model import get_model
 from texture_gen.core.postprocess import (
     OutlineMode,
     apply_light,
@@ -34,11 +38,13 @@ from texture_gen.core.preview import (
     item_panels,
     upscale,
 )
+from texture_gen.core.preview.model3d import model_scale, model_views, render_model
 from texture_gen.core.reference import cluster_colors, fit_display
 from texture_gen.core.validation import ValidationContext, validate
 from texture_gen.core.vanilla import recolor
 from texture_gen.domain.color import Palette
 from texture_gen.domain.compose import ComposeSpec
+from texture_gen.domain.model import ModelSpec
 from texture_gen.domain.report import Issue, Report
 from texture_gen.domain.spec import PostSpec, ReferenceSpec, TextureSpec
 from texture_gen.domain.types import Face, Mode, RGBAImage, Severity, TextureKind
@@ -84,6 +90,17 @@ def _reference(spec: TextureSpec) -> ReferenceSpec:
         )
     msg = "mode='reference' requires 'reference' with the image path"
     raise SpecError(msg)
+
+
+def entity_model(spec: TextureSpec) -> ModelSpec | None:
+    """The model an entity compose spec paints on (SPEC-020), else ``None``.
+
+    Raises:
+        SpecError: Unknown model name (the message lists the valid ones).
+    """
+    if spec.compose is None or spec.compose.model is None:
+        return None
+    return get_model(spec.compose.model).model
 
 
 def _compose(ctx: PipelineContext) -> ComposeSpec:
@@ -284,6 +301,20 @@ class Compose:
         vanilla = {
             name: self.load_vanilla(name, version) for name in vanilla_patterns(compose_spec)
         }
+        model = entity_model(spec)
+        if model is not None:
+            material, shade = compose_maps(
+                compose_spec,
+                model.texture_height,
+                model.texture_width,
+                seed=spec.seed,
+                vanilla=vanilla,
+                reference=ctx.guide,
+                model=model,
+            )
+            img = colorize(compose_spec, material, shade)
+            glow = emissive_layer(compose_spec, material, img)
+            return replace(ctx, faces={Face.ALL: img}, emissive=glow)
         img = compose(
             compose_spec, spec.size, spec.size, seed=spec.seed, vanilla=vanilla, reference=ctx.guide
         )
@@ -328,14 +359,19 @@ class PostProcess:
     Attributes:
         light: Run ``apply_light`` (off for generated blocks: generators already shade).
         seamless: Run ``make_seamless('wrap_blend')`` when the spec asks for seamless tiling.
+        clamp_only: Only ``clamp_palette`` (entity atlases painted on a model: orphans and
+            outlines would eat the small faces).
     """
 
     light: bool = True
     seamless: bool = False
+    clamp_only: bool = False
     name: str = "post_process"
 
     def _process(self, img: RGBAImage, spec: TextureSpec, palette: Palette) -> RGBAImage:
         post = spec.post
+        if self.clamp_only:
+            return clamp_palette(img, palette) if post.clamp else img
         tiles = spec.kind is TextureKind.BLOCK and post.tiling == "seamless"
         if post.remove_orphans:
             img = remove_orphans(img, wrap=tiles)
@@ -404,13 +440,18 @@ class Validate:
     def __call__(self, ctx: PipelineContext) -> PipelineContext:
         """Validate each face and merge the results (see :func:`merge_reports`)."""
         colors = None if ctx.guide is None else ctx.guide.colors
-        vctx = ValidationContext.from_spec(ctx.spec, ctx.palette, ctx.reference_mask, colors)
+        vctx = ValidationContext.from_spec(
+            ctx.spec, ctx.palette, ctx.reference_mask, colors, entity_model(ctx.spec)
+        )
         reports = {face: validate(img, vctx) for face, img in ctx.require_faces().items()}
         return replace(ctx, report=merge_reports(reports, ctx.spec))
 
 
 def reference_row(reference: RGBAImage, result: RGBAImage) -> list[Panel]:
-    """``REFERENCE | RESULT`` at about the same size, to compare a guided texture (SPEC-019)."""
+    """``REFERENCE | RESULT`` at about the same size, to compare a guided texture (SPEC-019).
+
+    For an entity painted on a model, ``result`` is its front view.
+    """
     factor = max(1, REFERENCE_PANEL_SIDE // max(result.shape[:2]))
     return [
         Panel("REFERENCE", upscale(fit_display(reference, REFERENCE_PANEL_SIDE), 1)),
@@ -438,8 +479,16 @@ class RenderPreview:
                 rows = block_panels(faces, ctx.palette)
             case TextureKind.ENTITY:
                 rows = entity_panels(main)
+        model = entity_model(ctx.spec)
+        if model is not None:
+            rows.append(model_views(main, model))
         if ctx.spec.mode is Mode.VANILLA and ctx.source is not None:
             rows.append(comparison_row(ctx.source, main))
         if ctx.guide is not None and ctx.source is not None:
-            rows.append(reference_row(ctx.source, main))
+            result = main
+            if model is not None:
+                result = render_model(
+                    main, model, 0.0, 0.0, model_scale(model, REFERENCE_PANEL_SIDE)
+                )
+            rows.append(reference_row(ctx.source, result))
         return replace(ctx, preview=compose_sheet(rows))

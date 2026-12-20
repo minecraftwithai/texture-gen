@@ -1,6 +1,6 @@
 # SPEC-020 — Mobs, fase 2: pintar texturas novas em moldes vanilla
 
-- **Status:** Todo
+- **Status:** Review
 - **Fase:** 3
 - **Depende de:** SPEC-017, SPEC-018, SPEC-019
 - **Pacotes afetados:** `src/texture_gen/domain/` (novo `model.py`, `compose.py`, `spec.py`, `report.py`),
@@ -72,17 +72,17 @@ def render_model(atlas: RGBAImage, model: ModelSpec, yaw: float, pitch: float, s
 - A camada emissiva só é escrita quando algum material é `emissive`; `patch_texture` não a altera (nota no retorno).
 
 ## Critérios de aceite
-- [ ] CA1 `face_rects` segue o layout de caixa; `mirror` troca direita/esquerda; `uv_mask` cobre exatamente as faces.
-- [ ] CA2 Os três moldes vanilla cabem no atlas, sem faces sobrepostas entre partes não-overlay.
-- [ ] CA3 Spec: `entity` + `compose` exige `model`; parte/face/cubo inválidos dão erros que listam os válidos.
-- [ ] CA4 Uma camada com `part` + `face` pinta só aquele retângulo do atlas; `sides` pinta a faixa contínua.
-- [ ] CA5 `fill` em todas as partes dá `uv_coverage = 1` e nenhum `UNPAINTED_FACE`; faltando uma face, o aviso cita a
+- [x] CA1 `face_rects` segue o layout de caixa; `mirror` troca direita/esquerda; `uv_mask` cobre exatamente as faces.
+- [x] CA2 Os três moldes vanilla cabem no atlas, sem faces sobrepostas entre partes não-overlay.
+- [x] CA3 Spec: `entity` + `compose` exige `model`; parte/face/cubo inválidos dão erros que listam os válidos.
+- [x] CA4 Uma camada com `part` + `face` pinta só aquele retângulo do atlas; `sides` pinta a faixa contínua.
+- [x] CA5 `fill` em todas as partes dá `uv_coverage = 1` e nenhum `UNPAINTED_FACE`; faltando uma face, o aviso cita a
   parte e a face.
-- [ ] CA6 Material `emissive` gera `<nome>_emissive.png` só com esses pixels.
-- [ ] CA7 `render_model`: a frente de um cubo pintado de vermelho na face `front` aparece vermelha na vista `FRONT`; é
+- [x] CA6 Material `emissive` gera `<nome>_emissive.png` só com esses pixels.
+- [x] CA7 `render_model`: a frente de um cubo pintado de vermelho na face `front` aparece vermelha na vista `FRONT`; é
   determinístico.
-- [ ] CA8 `list_models` (service e MCP) devolve os moldes com os retângulos das faces.
-- [ ] CA9 Golden da prévia de uma entidade composta no molde `creeper`, revisado visualmente.
+- [x] CA8 `list_models` (service e MCP) devolve os moldes com os retângulos das faces.
+- [x] CA9 Golden da prévia de uma entidade composta no molde `creeper`, revisado visualmente.
 - [ ] CA10 (manual, dev) A textura num resource pack aparece certa no jogo para golem de ferro, zumbi e creeper.
 
 ## Testes
@@ -91,3 +91,17 @@ Unit (uv, moldes, render, domínio, compose por face, validação), pipeline, in
 ## Notas
 - Geometria vanilla anotada a partir dos modelos do jogo (Java: y para baixo, raiz em y = 24): no molde,
   `x = −x_java`, `y = 24 − y_java`, `z = z_java`.
+- 2026-12-20, implementação (Review: falta só o CA10, manual, no jogo):
+  - Moldes conferidos contra o alfa das texturas do Minecraft Java 26.4.1: o golem de ferro coincide pixel a pixel; o
+    creeper tem 1 pixel opaco fora das faces que já vem no arquivo do jogo (32, 11); no zumbi, só o chapéu
+    (overlay) é transparente.
+  - Correção do rascunho: o braço e a perna esquerdos do zumbi usam a textura dos direitos espelhada
+    (`uv (40, 16)` e `(0, 16)` com `mirror`), como no `HumanoidModel`; a metade de baixo do atlas 64×64 fica vazia.
+  - Coordenadas locais da face seguem a orientação do atlas (0,0 = canto de cima à esquerda do retângulo); num cubo
+    `mirror` a face aparece espelhada no jogo, como no vanilla.
+  - `face_rects` com `mirror` devolve, para `right`, o retângulo que fica do lado direito do mob; o render 3D usa
+    o layout sem espelho e reflete x, que é o que o jogo faz.
+  - `uv_coverage` conta só as partes que não são overlay (um chapéu pode ter buracos).
+  - `post_process` de entidade só faz `clamp`: remover pixels soltos e contorno estragariam faces de 2–4 px.
+  - Com referência (SPEC-019), o `RESULT` da linha de comparação é a vista de frente do mob, não o atlas.
+  - `patch_texture` não mexe na camada emissiva (ela continua a da geração); a nota fica nas instruções do MCP.

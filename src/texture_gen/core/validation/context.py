@@ -7,6 +7,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from texture_gen.domain.color import Color, Palette
+from texture_gen.domain.model import ModelSpec
 from texture_gen.domain.spec import TextureSpec
 from texture_gen.domain.types import TextureKind
 
@@ -26,6 +27,7 @@ class ValidationContext:
         allow_black_outline: Pure black outline was asked for (skips ``PURE_BLACK_OUTLINE``).
         spec: The spec as executed, copied into the report.
         reference_colors: Color groups of a guiding reference image (SPEC-019).
+        model: The model an entity texture was painted on (SPEC-020).
     """
 
     kind: TextureKind
@@ -36,6 +38,7 @@ class ValidationContext:
     allow_black_outline: bool = False
     spec: TextureSpec | None = None
     reference_colors: tuple[Color, ...] | None = None
+    model: ModelSpec | None = None
 
     @classmethod
     def from_spec(
@@ -44,6 +47,7 @@ class ValidationContext:
         palette: Palette | None = None,
         reference_mask: NDArray[np.bool_] | None = None,
         reference_colors: tuple[Color, ...] | None = None,
+        model: ModelSpec | None = None,
     ) -> Self:
         """Context for ``spec``, with the palette, reference mask and colors if any."""
         color = spec.post.outline_color
@@ -58,6 +62,7 @@ class ValidationContext:
             ),
             spec=spec,
             reference_colors=reference_colors,
+            model=model,
         )
 
     @property

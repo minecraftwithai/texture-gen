@@ -2,6 +2,7 @@
 
 import numpy as np
 
+from texture_gen.core.model.uv import unpainted_faces, uv_mask
 from texture_gen.core.postprocess.outline import silhouette_edge
 from texture_gen.core.validation import thresholds as t
 from texture_gen.core.validation.context import ValidationContext
@@ -13,6 +14,9 @@ BOTH = frozenset({TextureKind.ITEM, TextureKind.BLOCK})
 """Items and blocks. Not every kind: an entity atlas only gets the rules that name it."""
 ALL_KINDS = frozenset(TextureKind)
 ITEM = frozenset({TextureKind.ITEM})
+ENTITY = frozenset({TextureKind.ENTITY})
+_LISTED_FACES = 8
+"""UNPAINTED_FACE names at most this many faces."""
 BLOCK = frozenset({TextureKind.BLOCK})
 
 
@@ -171,4 +175,37 @@ def pure_black_outline(img: RGBAImage, metrics: Metrics, ctx: ValidationContext)
         "PURE_BLACK_OUTLINE",
         f"{black} outline pixels are pure black #000000",
         "Use outline='darken_base'",
+    )
+
+
+@register_rule("UNPAINTED_FACE", ENTITY)
+def unpainted_face(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> list[Issue]:
+    """Faces of solid parts with transparent pixels: holes in the mob (SPEC-020)."""
+    if ctx.model is None:
+        return []
+    faces = unpainted_faces(ctx.model, img[..., 3] > 0)
+    if not faces:
+        return []
+    listed = ", ".join(faces[:_LISTED_FACES]) + (" ..." if len(faces) > _LISTED_FACES else "")
+    return _issue(
+        Severity.WARNING,
+        "UNPAINTED_FACE",
+        f"{len(faces)} face(s) have transparent pixels: {listed}",
+        "Add a layer with that part (and face), e.g. a 'fill' as the first layer of the part",
+    )
+
+
+@register_rule("PAINT_OUTSIDE_UV", ENTITY)
+def paint_outside_uv(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> list[Issue]:
+    """Painted pixels no face of the model shows (SPEC-020)."""
+    if ctx.model is None:
+        return []
+    count = int(((img[..., 3] > 0) & ~uv_mask(ctx.model)).sum())
+    if count == 0:
+        return []
+    return _issue(
+        Severity.INFO,
+        "PAINT_OUTSIDE_UV",
+        f"{count} painted pixels are outside every face of the model (never seen in the game)",
+        "Use 'part' and 'face' on the layers instead of atlas coordinates",
     )

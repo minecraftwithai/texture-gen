@@ -29,7 +29,7 @@ Arquitetura geral: [`../PLAN.md`](../PLAN.md).
 | [017](SPEC-017-entity-vanilla.md) | Mobs, fase 1: recolorir texturas de entidade vanilla | 3 | 016, 008, 009, 011, 013 | — | Review |
 | [018](SPEC-018-compose.md) | Criação por camadas e materiais vanilla (`compose`) | 3 | 002, 007, 008, 009, 011, 016 | — | Done |
 | [019](SPEC-019-reference-guide.md) | Imagem de referência como guia da criação | 3 | 018, 003, 008, 009, 013 | — | Done |
-| [020](SPEC-020-entity-compose.md) | Mobs, fase 2: pintar texturas novas em moldes vanilla | 3 | 017, 018, 019 | — | Todo |
+| [020](SPEC-020-entity-compose.md) | Mobs, fase 2: pintar texturas novas em moldes vanilla | 3 | 017, 018, 019 | — | Review |
 | [021](SPEC-021-custom-models.md) | Mobs, fase 3: moldes novos e export para o Blockbench | 3 | 020 | — | Todo |
 
 Status possíveis: `Todo` → `In progress` → `Review` → `Done` (ou `Blocked`, com motivo).

@@ -12,6 +12,7 @@ from texture_gen.pipeline import ordered_faces
 SPEC_SUFFIX = ".spec.json"
 REPORT_SUFFIX = ".report.json"
 PREVIEW_SUFFIX = "_preview.png"
+EMISSIVE_SUFFIX = "_emissive.png"
 
 
 def face_file(name: str, face: Face) -> str:
@@ -35,6 +36,11 @@ class TextureFiles:
         """Path of every face ``spec`` makes, in face order (``all`` only without ``faces``)."""
         faces = ordered_faces(spec.faces) if spec.faces else [Face.ALL]
         return {face: self.folder / face_file(self.name, face) for face in faces}
+
+    @property
+    def emissive(self) -> Path:
+        """The glowing layer of an entity (``<name>_emissive.png``, SPEC-020)."""
+        return self.folder / f"{self.name}{EMISSIVE_SUFFIX}"
 
     @property
     def preview(self) -> Path:

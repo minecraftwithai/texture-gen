@@ -12,6 +12,7 @@ from texture_gen.application.ports import Exporter
 from texture_gen.core.color.presets import get_preset, list_presets
 from texture_gen.core.compose import vanilla_patterns
 from texture_gen.core.generators import list_generators
+from texture_gen.core.model import list_models, model_info
 from texture_gen.core.patch import apply_patch
 from texture_gen.core.preprocess import list_removers, prepare_reference, register_remover
 from texture_gen.core.preview import block_sheet, entity_sheet, item_sheet
@@ -20,6 +21,7 @@ from texture_gen.core.validation import ValidationContext, validate
 from texture_gen.core.vanilla import color_counts
 from texture_gen.domain.catalog import GeneratorInfo, PaletteInfo
 from texture_gen.domain.export import ExportResult
+from texture_gen.domain.model import ModelInfo
 from texture_gen.domain.patch import PixelEdit
 from texture_gen.domain.reference import ReferenceAnalysis, ReferenceColor
 from texture_gen.domain.report import Report, TextureResult
@@ -207,6 +209,10 @@ class TextureService:
         """
         return validate(_read_texture(Path(texture)), ValidationContext(kind=kind))
 
+    def models(self) -> list[ModelInfo]:
+        """The entity models a compose spec can paint (SPEC-020), with their face rectangles."""
+        return [model_info(name) for name in list_models()]
+
     def analyze_reference(
         self, image: Path, colors: int = 6, kind: TextureKind = TextureKind.ITEM
     ) -> ReferenceAnalysis:
@@ -370,12 +376,14 @@ class TextureService:
         report, preview = _finished(ctx)
         for face, path in paths.items():
             save_png(ctx.faces[face], path)
+        written = tuple(paths.values())
+        if ctx.emissive is not None:
+            save_png(ctx.emissive, files.emissive)
+            written = (*written, files.emissive)
         save_png(preview, files.preview)
         _write_text(files.report, report.to_json() + "\n")
         _write_text(files.spec, spec_json(spec))
-        return TextureResult(
-            texture_paths=tuple(paths.values()), preview_paths=(files.preview,), report=report
-        )
+        return TextureResult(texture_paths=written, preview_paths=(files.preview,), report=report)
 
 
 def _write_text(path: Path, text: str) -> None:

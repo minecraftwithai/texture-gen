@@ -13,6 +13,7 @@ from pydantic import Field, NonNegativeInt, PositiveFloat, PositiveInt, model_va
 
 from texture_gen.domain.base import DomainModel
 from texture_gen.domain.color import SNAKE_CASE, Color
+from texture_gen.domain.model import PartFace
 
 PATTERN_PATTERN = r"^(flat|noise|vanilla:(block|item)/[a-z0-9_]+(/[a-z0-9_]+)*)$"
 VANILLA_PATTERN_PREFIX = "vanilla:"
@@ -67,6 +68,13 @@ class MaterialSpec(DomainModel):
         ge=0.0,
         le=1.0,
         description="How much the pattern varies the shades: 0 = only the base tone, 1 = all.",
+    )
+    emissive: bool = Field(
+        default=False,
+        description=(
+            "Entities: also write this material's pixels to '<name>_emissive.png', the layer "
+            "that glows in the dark (eyes, cracks with light)."
+        ),
     )
 
 
@@ -185,11 +193,36 @@ class LayerSpec(DomainModel):
         description="Also paint the shape mirrored left-right ('x') or top-bottom ('y').",
     )
     erase: bool = Field(default=False, description="Make the shape transparent instead.")
+    part: str | None = Field(
+        default=None,
+        pattern=SNAKE_CASE,
+        description=(
+            "Entities: paint on this part of the model (see list_models). The shape's "
+            "coordinates are then local to each face: (0, 0) is the face's top-left pixel."
+        ),
+    )
+    face: PartFace = Field(
+        default=PartFace.ALL,
+        description=(
+            "With 'part': which face of its boxes: front, back, left, right, top, bottom, "
+            "'sides' (the four sides as one strip) or 'all' (each face on its own)."
+        ),
+    )
+    cube: NonNegativeInt | None = Field(
+        default=None, description="With 'part': only this box of the part (default: all)."
+    )
 
     @model_validator(mode="after")
     def _material_or_erase(self) -> Self:
         if self.erase and self.material is not None:
             msg = "an erase layer takes no 'material': remove it, or set erase to false"
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _face_needs_part(self) -> Self:
+        if self.part is None and (self.face is not PartFace.ALL or self.cube is not None):
+            msg = "'face' and 'cube' choose where on a part to paint: set 'part' too"
             raise ValueError(msg)
         return self
 
@@ -236,6 +269,14 @@ class ComposeSpec(DomainModel):
             "REFERENCE | RESULT row and 'reference_distance' to the report."
         ),
     )
+    model: str | None = Field(
+        default=None,
+        pattern=SNAKE_CASE,
+        description=(
+            "Entities (required with kind='entity'): the model to paint, e.g. 'iron_golem', "
+            "'zombie', 'creeper' (see list_models). The atlas takes the model's size."
+        ),
+    )
     version: str | None = Field(
         default=None,
         description=(
@@ -258,6 +299,16 @@ class ComposeSpec(DomainModel):
         for index, layer in enumerate(self.layers):
             if isinstance(layer.shape, Region):
                 msg = f"layers[{index}] is a 'region' shape, which needs 'reference' (an image)"
+                raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _parts_need_a_model(self) -> Self:
+        if self.model is not None:
+            return self
+        for index, layer in enumerate(self.layers):
+            if layer.part is not None:
+                msg = f"layers[{index}] paints part {layer.part!r}, which needs 'model'"
                 raise ValueError(msg)
         return self
 

@@ -60,6 +60,13 @@ Two ways, pick by what the user wants:
    an optional box x/y/width/height). The preview adds REFERENCE | RESULT and the report
    'reference_distance'; mix regions with your own shapes for details the image is too blurry
    for.
+   A NEW MOB: kind='entity' with compose.model = a vanilla model ('iron_golem', 'zombie',
+   'creeper'; list_models gives each part's face rectangles). Layers take "part" (e.g. "head"),
+   "face" (front, back, left, right, top, bottom, 'sides' strip, or 'all') and optional "cube";
+   shape coordinates are then local to the face. Paint a 'fill' per part first (no holes), then
+   details per face (eyes on head/front, with "material" emissive: true to make them glow in
+   '<name>_emissive.png'). Regions of a reference fit inside a face, so the user's image can be
+   painted on the front of a part. The preview shows the mob in 3D: FRONT | RIGHT | BACK | 3/4.
 
 2. A VARIANT of something that exists: mode='vanilla' recolors a texture of the user's game; the
    drawing stays exactly the vanilla one:
@@ -213,6 +220,20 @@ def build_server(
         with _tool_errors():
             image = policy.check(Path(image_path))
             return _with_preview(service.convert(image, kind, name, size, max_colors))
+
+    @server.tool(structured_output=False)
+    def list_models() -> CallToolResult:
+        """Entity models to paint a new mob texture on (mode='compose', kind='entity').
+
+        For each model: the vanilla texture it replaces, the atlas size and, per part and box,
+        the rectangle [u, v, width, height] of every face. A layer with "part" (and "face")
+        draws in that face's own coordinates, so the sizes here are the canvas of each face.
+        """
+        with _tool_errors():
+            models = [info.model_dump(mode="json") for info in service.models()]
+            return CallToolResult(
+                content=[TextContent(type="text", text=json.dumps(models, ensure_ascii=False))]
+            )
 
     @server.tool(structured_output=False)
     def analyze_reference(

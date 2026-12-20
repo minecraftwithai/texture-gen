@@ -196,13 +196,16 @@ class TextureSpec(DomainModel):
         description="Texture/asset name in snake_case, e.g. 'cyan_ore'.",
     )
     kind: TextureKind = Field(
-        description="'item', 'block' or 'entity' (a mob texture atlas; mode='vanilla' only)."
+        description=(
+            "'item', 'block' or 'entity' (a mob texture atlas: mode='vanilla' to recolor one, "
+            "mode='compose' with compose.model to paint a new one)."
+        )
     )
     size: Literal[16, 32, 64] = Field(
         default=16,
         description=(
             "Texture size in pixels (square). 16 is the vanilla size. Ignored for kind='entity', "
-            "which keeps the size of the vanilla texture (e.g. 64x32)."
+            "which keeps the size of the vanilla texture or model (e.g. 64x32)."
         ),
     )
     seed: int = Field(
@@ -259,11 +262,12 @@ class TextureSpec(DomainModel):
 
     @field_validator("mode")
     @classmethod
-    def _entities_are_vanilla(cls, value: Mode, info: ValidationInfo) -> Mode:
-        if info.data.get("kind") is TextureKind.ENTITY and value is not Mode.VANILLA:
+    def _entity_modes(cls, value: Mode, info: ValidationInfo) -> Mode:
+        entity_modes = (Mode.VANILLA, Mode.COMPOSE)
+        if info.data.get("kind") is TextureKind.ENTITY and value not in entity_modes:
             msg = (
-                "entities only work with mode='vanilla' for now (SPEC-017): recolor a vanilla "
-                "texture such as 'entity/zombie/zombie'; making a mob from scratch comes later"
+                "entities use mode='vanilla' (recolor e.g. 'entity/zombie/zombie') or "
+                "mode='compose' with compose.model (paint a new texture on a model, SPEC-020)"
             )
             raise ValueError(msg)
         return value
@@ -322,6 +326,16 @@ class TextureSpec(DomainModel):
             raise ValueError(msg)
         if mode is not Mode.COMPOSE and value is not None:
             msg = "'compose' is only used with mode='compose'; remove it or change the mode"
+            raise ValueError(msg)
+        is_entity = info.data.get("kind") is TextureKind.ENTITY
+        if value is not None and is_entity and value.model is None:
+            msg = (
+                "kind='entity' with mode='compose' needs compose.model, the model to paint: "
+                "'iron_golem', 'zombie' or 'creeper' (see list_models)"
+            )
+            raise ValueError(msg)
+        if value is not None and not is_entity and value.model is not None:
+            msg = "compose.model is only used with kind='entity'; remove it or change the kind"
             raise ValueError(msg)
         return value
 

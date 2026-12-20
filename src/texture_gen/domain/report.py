@@ -43,6 +43,15 @@ class Metrics(DomainModel):
     silhouette_iou: float | None = _ratio(
         "IoU between the texture and the reference silhouette (mode='reference')."
     )
+    uv_coverage: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Entity painted on a model (SPEC-020): fraction of the faces of its solid (not "
+            "overlay) parts that are painted; 1 = every face."
+        ),
+    )
     reference_distance: float | None = Field(
         default=None,
         ge=0.0,

@@ -1,0 +1,170 @@
+"""Draw an entity model with its texture in 3D, for the preview (SPEC-020).
+
+Orthographic projection with a z-buffer: every face is sampled densely (several points per
+texel), each point is turned and projected, and the closest point wins each pixel. Faces are
+lit as in the game: top 1.0, front and back 0.8, sides 0.6, bottom 0.5. Transparent texels are
+skipped, so the holes of an overlay show what is under them.
+"""
+
+import math
+
+import numpy as np
+from numpy.typing import NDArray
+
+from texture_gen.core.model.uv import face_rects
+from texture_gen.core.preview.sheet import Panel
+from texture_gen.domain.model import CubeFace, CubeSpec, ModelSpec, PartSpec
+from texture_gen.domain.types import RGBAImage
+
+type Points = NDArray[np.float64]
+
+FACE_LIGHT: dict[CubeFace, float] = {
+    CubeFace.TOP: 1.0,
+    CubeFace.FRONT: 0.8,
+    CubeFace.BACK: 0.8,
+    CubeFace.LEFT: 0.6,
+    CubeFace.RIGHT: 0.6,
+    CubeFace.BOTTOM: 0.5,
+}
+VIEWS: tuple[tuple[str, float, float], ...] = (
+    ("FRONT", 0.0, 0.0),
+    ("RIGHT", 90.0, 0.0),
+    ("BACK", 180.0, 0.0),
+    ("3/4", 35.0, 25.0),
+)
+"""``(label, yaw, pitch)`` of the preview views; ``RIGHT`` shows the mob's right side."""
+VIEW_HEIGHT = 160
+"""About how tall (in pixels) the model is drawn in the preview."""
+_MARGIN = 2
+
+
+def _face_points(cube: CubeSpec, face: CubeFace, s: Points, t: Points) -> Points:
+    """3D points of face-local texture coordinates ``(s, t)`` (texel units, ``t`` down)."""
+    w, h, d = cube.size
+    grow = cube.inflate
+    x0, y0, z0 = (c - grow for c in cube.origin)
+    x1, y1, z1 = cube.origin[0] + w + grow, cube.origin[1] + h + grow, cube.origin[2] + d + grow
+    sx = (x1 - x0) / max(w, 1)
+    sy = (y1 - y0) / max(h, 1)
+    sz = (z1 - z0) / max(d, 1)
+    match face:
+        case CubeFace.FRONT:
+            pts = (x1 - s * sx, y1 - t * sy, np.full_like(s, z0))
+        case CubeFace.BACK:
+            pts = (x0 + s * sx, y1 - t * sy, np.full_like(s, z1))
+        case CubeFace.RIGHT:
+            pts = (np.full_like(s, x1), y1 - t * sy, z1 - s * sz)
+        case CubeFace.LEFT:
+            pts = (np.full_like(s, x0), y1 - t * sy, z0 + s * sz)
+        case CubeFace.TOP:
+            pts = (x1 - s * sx, np.full_like(s, y1), z1 - t * sz)
+        case CubeFace.BOTTOM:
+            pts = (x1 - s * sx, np.full_like(s, y0), z1 - t * sz)
+    x, y, z = pts
+    if cube.mirror:
+        x = x0 + x1 - x
+    return np.stack([x, y, z], axis=-1)
+
+
+def _rotation(degrees: tuple[float, float, float]) -> Points:
+    rx, ry, rz = (math.radians(a) for a in degrees)
+    cx, sx, cy, sy, cz, sz = (
+        math.cos(rx),
+        math.sin(rx),
+        math.cos(ry),
+        math.sin(ry),
+        math.cos(rz),
+        math.sin(rz),
+    )
+    mx = np.array([[1, 0, 0], [0, cx, -sx], [0, sx, cx]])
+    my = np.array([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]])
+    mz = np.array([[cz, -sz, 0], [sz, cz, 0], [0, 0, 1]])
+    return np.asarray(mz @ my @ mx, dtype=np.float64)
+
+
+def _part_samples(
+    atlas: RGBAImage, part: PartSpec, density: int
+) -> tuple[Points, NDArray[np.uint8]]:
+    """Points and lit colors of every visible texel sample of one part."""
+    points, colors = [], []
+    height, width = atlas.shape[:2]
+    for cube in part.cubes:
+        # Rects as laid out without mirror; _face_points then reflects x for mirrored boxes.
+        plain = cube.model_copy(update={"mirror": False})
+        for face, (u, v, w, h) in face_rects(plain).items():
+            if w <= 0 or h <= 0:
+                continue
+            steps_s = (np.arange(w * density) + 0.5) / density
+            steps_t = (np.arange(h * density) + 0.5) / density
+            s, t = np.meshgrid(steps_s, steps_t)
+            cols = np.clip(u + np.floor(s).astype(int), 0, width - 1)
+            rows = np.clip(v + np.floor(t).astype(int), 0, height - 1)
+            texels = atlas[rows, cols].reshape(-1, 4)
+            keep = texels[:, 3] > 0
+            pts = _face_points(cube, face, s.ravel(), t.ravel())[keep]
+            lit = np.rint(texels[keep, :3] * FACE_LIGHT[face]).astype(np.uint8)
+            points.append(pts)
+            colors.append(lit)
+    if not points:
+        return np.zeros((0, 3)), np.zeros((0, 3), dtype=np.uint8)
+    pts = np.concatenate(points)
+    pivot = np.array(part.pivot)
+    pts = (pts - pivot) @ _rotation(part.rotation).T + pivot
+    return pts, np.concatenate(colors)
+
+
+def render_model(
+    atlas: RGBAImage, model: ModelSpec, yaw: float, pitch: float, scale: int
+) -> RGBAImage:
+    """Draw ``model`` painted with ``atlas``.
+
+    Args:
+        atlas: The entity texture, ``(texture_height, texture_width, 4)``.
+        model: The model.
+        yaw: Turn around the vertical axis, degrees (0: facing the viewer; 90: its right side).
+        pitch: Tilt towards the viewer, degrees (positive: seen from above).
+        scale: Screen pixels per model unit.
+
+    Returns:
+        An RGBA image, transparent around the model; the same inputs give the same pixels.
+    """
+    density = math.ceil(scale * 1.5) + 1
+    samples = [_part_samples(atlas, part, density) for part in model.parts]
+    pts = np.concatenate([p for p, _ in samples])
+    colors = np.concatenate([c for _, c in samples])
+    if len(pts) == 0:
+        return np.zeros((1, 1, 4), dtype=np.uint8)
+    yr, pr = math.radians(yaw), math.radians(pitch)
+    view = np.array([[math.cos(yr), 0, math.sin(yr)], [0, 1, 0], [-math.sin(yr), 0, math.cos(yr)]])
+    tilt = np.array([[1, 0, 0], [0, math.cos(pr), math.sin(pr)], [0, -math.sin(pr), math.cos(pr)]])
+    turned = pts @ (tilt @ view).T
+    screen_x = -turned[:, 0] * scale
+    screen_y = -turned[:, 1] * scale
+    depth = turned[:, 2]
+    left, top = math.floor(screen_x.min()) - _MARGIN, math.floor(screen_y.min()) - _MARGIN
+    cols = np.floor(screen_x - left).astype(np.int64)
+    rows = np.floor(screen_y - top).astype(np.int64)
+    width, height = int(cols.max()) + 1 + _MARGIN, int(rows.max()) + 1 + _MARGIN
+    order = np.lexsort((np.arange(len(depth)), depth))
+    flat = rows[order] * width + cols[order]
+    _, first = np.unique(flat, return_index=True)
+    chosen = order[first]
+    out = np.zeros((height, width, 4), dtype=np.uint8)
+    out[rows[chosen], cols[chosen], :3] = colors[chosen]
+    out[rows[chosen], cols[chosen], 3] = 255
+    return out
+
+
+def model_scale(model: ModelSpec, target: int = VIEW_HEIGHT) -> int:
+    """Screen pixels per unit so that the model is about ``target`` pixels tall."""
+    tops = [c.origin[1] + c.size[1] + c.inflate for p in model.parts for c in p.cubes]
+    bottoms = [c.origin[1] - c.inflate for p in model.parts for c in p.cubes]
+    return max(1, int(target // max(max(tops) - min(bottoms), 1.0)))
+
+
+def model_views(atlas: RGBAImage, model: ModelSpec) -> list[Panel]:
+    """The preview row ``FRONT | RIGHT | BACK | 3/4`` of a painted model."""
+    scale = model_scale(model)
+    return [
+        Panel(label, render_model(atlas, model, yaw, pitch, scale)) for label, yaw, pitch in VIEWS
+    ]

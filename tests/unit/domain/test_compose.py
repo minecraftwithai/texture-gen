@@ -107,8 +107,9 @@ def test_material_names_are_snake_case() -> None:
         compose_spec(data)
 
 
-def test_entities_still_need_another_mode() -> None:
-    with pytest.raises(ValidationError, match="entit"):
+def test_entities_need_a_model() -> None:
+    """SPEC-020: kind='entity' + compose works only with compose.model."""
+    with pytest.raises(ValidationError, match=r"compose\.model"):
         compose_spec(GEM_ITEM, kind="entity")
 
 

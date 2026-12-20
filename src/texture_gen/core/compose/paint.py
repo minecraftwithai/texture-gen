@@ -13,9 +13,11 @@ from texture_gen.core.compose.materials import (
     vanilla_texture_of,
 )
 from texture_gen.core.compose.rasterize import Mask, rasterize
+from texture_gen.core.model.uv import Rect, target_rects
 from texture_gen.core.reference import Clusters
 from texture_gen.domain.color import Color, Palette
 from texture_gen.domain.compose import ComposeSpec, LayerSpec, ref_index
+from texture_gen.domain.model import CubeSpec, ModelSpec
 from texture_gen.domain.types import RGBAImage
 from texture_gen.errors import SpecError
 
@@ -108,9 +110,75 @@ def layer_mask(
     return mirrored(rasterize(layer.shape, height, width, reference), layer.mirror)
 
 
+def _layer_cubes(layer: LayerSpec, model: ModelSpec) -> tuple[CubeSpec, ...]:
+    """The boxes a part layer paints.
+
+    Raises:
+        SpecError: Unknown part or cube index (the message lists the valid ones).
+    """
+    try:
+        part = model.part(layer.part or "")
+    except KeyError as exc:
+        raise SpecError(str(exc.args[0])) from None
+    if layer.cube is None:
+        return part.cubes
+    if layer.cube >= len(part.cubes):
+        msg = (
+            f"part {part.name!r} has {len(part.cubes)} cube(s): use cube 0.."
+            f"{len(part.cubes) - 1} or leave 'cube' out"
+        )
+        raise SpecError(msg)
+    return (part.cubes[layer.cube],)
+
+
+def _placed(local: Mask, rect: Rect, height: int, width: int) -> Mask:
+    """A face-local mask put at its rectangle of the atlas (clipped to the atlas)."""
+    u, v, w, h = rect
+    out = np.zeros((height, width), dtype=bool)
+    bottom, right = min(v + h, height), min(u + w, width)
+    if bottom > v and right > u:
+        out[v:bottom, u:right] = local[: bottom - v, : right - u]
+    return out
+
+
+def layer_pieces(
+    layer: LayerSpec,
+    height: int,
+    width: int,
+    reference: Clusters | None = None,
+    model: ModelSpec | None = None,
+) -> list[Mask]:
+    """What a layer covers, one mask per face it paints (or one for the whole canvas).
+
+    With ``part`` the shape is drawn in each face's own coordinates and put on the atlas at
+    that face; ``bevel`` and ``dome`` shading are then worked out face by face.
+
+    Raises:
+        SpecError: A part layer without a model, or an unknown part or cube.
+    """
+    if layer.part is None:
+        return [layer_mask(layer, height, width, reference)]
+    if model is None:
+        msg = f"layer paints part {layer.part!r}, but the texture has no model"
+        raise SpecError(msg)
+    return [
+        _placed(layer_mask(layer, rect[3], rect[2], reference), rect, height, width)
+        for cube in _layer_cubes(layer, model)
+        for rect in target_rects(cube, layer.face)
+    ]
+
+
+def _offsets(pieces: list[Mask], shading: str) -> IntMap:
+    """Shade offsets of a layer: each piece (face) is shaded on its own."""
+    offsets = np.zeros(pieces[0].shape, dtype=np.int16)
+    for piece in pieces:
+        offsets[piece] = shading_offsets(piece, shading)[piece]
+    return offsets
+
+
 def paint_layers(
     spec: ComposeSpec,
-    masks: list[Mask],
+    masks: list[list[Mask]],
     levels: Mapping[str, IntMap],
     shape: tuple[int, int],
 ) -> tuple[IntMap, IntMap]:
@@ -118,7 +186,8 @@ def paint_layers(
 
     Args:
         spec: The compose spec.
-        masks: The mask of each layer (same order as ``spec.layers``).
+        masks: The pieces of each layer (same order as ``spec.layers``), see
+            :func:`layer_pieces`.
         levels: Pattern shade index of each material over the canvas.
         shape: Canvas ``(height, width)``.
 
@@ -131,18 +200,21 @@ def paint_layers(
     names = list(spec.materials)
     material = np.full(shape, NO_MATERIAL, dtype=np.int16)
     shade = np.zeros(shape, dtype=np.int16)
-    for index, (layer, mask) in enumerate(zip(spec.layers, masks, strict=True)):
+    for index, (layer, pieces) in enumerate(zip(spec.layers, masks, strict=True)):
+        mask = np.logical_or.reduce(pieces) if pieces else np.zeros(shape, dtype=bool)
         if not mask.any():
-            msg = (
-                f"layers[{index}] covers no pixel: its shape is outside the canvas "
-                f"({shape[1]}x{shape[0]}) or too small"
+            where = (
+                f"the faces of part {layer.part!r}"
+                if layer.part is not None
+                else f"the canvas ({shape[1]}x{shape[0]})"
             )
+            msg = f"layers[{index}] covers no pixel: its shape is outside {where} or too small"
             raise SpecError(msg)
         if layer.erase or layer.material is None:
             material[mask] = NO_MATERIAL
             continue
         top = spec.materials[layer.material].shades - 1
-        offsets = shading_offsets(mask, layer.shading)
+        offsets = _offsets(pieces, layer.shading)
         material[mask] = names.index(layer.material)
         shade[mask] = np.clip(levels[layer.material][mask] + offsets[mask], 0, top)
     return material, shade
@@ -185,7 +257,7 @@ def colorize(spec: ComposeSpec, material: IntMap, shade: IntMap) -> RGBAImage:
     return out
 
 
-def compose(  # noqa: PLR0913  (keyword-only inputs: seed and the loaded images)
+def compose_maps(  # noqa: PLR0913  (keyword-only inputs: seed and the loaded data)
     spec: ComposeSpec,
     height: int,
     width: int,
@@ -193,6 +265,23 @@ def compose(  # noqa: PLR0913  (keyword-only inputs: seed and the loaded images)
     seed: int,
     vanilla: Mapping[str, RGBAImage],
     reference: Clusters | None = None,
+    model: ModelSpec | None = None,
+) -> tuple[IntMap, IntMap]:
+    """The ``(material, shade)`` index maps of ``spec`` (see :func:`compose`)."""
+    levels = material_levels(spec, height, width, seed=seed, vanilla=vanilla)
+    masks = [layer_pieces(layer, height, width, reference, model) for layer in spec.layers]
+    return paint_layers(spec, masks, levels, (height, width))
+
+
+def compose(  # noqa: PLR0913  (keyword-only inputs: seed and the loaded data)
+    spec: ComposeSpec,
+    height: int,
+    width: int,
+    *,
+    seed: int,
+    vanilla: Mapping[str, RGBAImage],
+    reference: Clusters | None = None,
+    model: ModelSpec | None = None,
 ) -> RGBAImage:
     """Draw ``spec`` on a ``height × width`` canvas.
 
@@ -204,14 +293,28 @@ def compose(  # noqa: PLR0913  (keyword-only inputs: seed and the loaded images)
         vanilla: The textures named by ``'vanilla:'`` patterns (see :func:`vanilla_patterns`).
         reference: Color groups of the reference image (``region`` shapes; SPEC-019). Material
             colors must already be resolved (:func:`resolve_references`).
+        model: The entity model the layers' ``part`` refers to (SPEC-020); the canvas is its
+            atlas.
 
     Returns:
         The RGBA texture: every visible color is a shade of a material ramp.
 
     Raises:
-        SpecError: A layer covers no pixel, or a vanilla pattern texture is missing.
+        SpecError: A layer covers no pixel, a vanilla pattern texture is missing, or a part or
+            cube does not exist.
     """
-    levels = material_levels(spec, height, width, seed=seed, vanilla=vanilla)
-    masks = [layer_mask(layer, height, width, reference) for layer in spec.layers]
-    material, shade = paint_layers(spec, masks, levels, (height, width))
+    material, shade = compose_maps(
+        spec, height, width, seed=seed, vanilla=vanilla, reference=reference, model=model
+    )
     return colorize(spec, material, shade)
+
+
+def emissive_layer(spec: ComposeSpec, material: IntMap, img: RGBAImage) -> RGBAImage | None:
+    """The pixels of ``img`` painted with ``emissive`` materials (``None`` if there are none)."""
+    glowing = [i for i, mat in enumerate(spec.materials.values()) if mat.emissive]
+    if not glowing:
+        return None
+    out = np.zeros_like(img)
+    where = np.isin(material, glowing)
+    out[where] = img[where]
+    return out

@@ -33,8 +33,7 @@ def test_stages_and_metrics(ref: Path) -> None:
     spec, stages, ctx = _run(guided_item(ref))
     assert stages == (
         "load_reference", "preprocess", "analyze_reference", "resolve_palette", "compose",
-        "post_process",
-        "validate", "render_preview",
+        "post_process", "validate", "render_preview",
     )  # fmt: skip
     assert spec.compose is not None
     assert spec.compose.reference is not None
