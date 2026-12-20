@@ -5,7 +5,7 @@ from texture_gen.domain.spec import DownscaleSpec, TextureSpec
 from texture_gen.domain.types import Mode, TextureKind
 from texture_gen.errors import SpecError
 
-DEFAULT_EXTRACT_COLORS = {TextureKind.ITEM: 6, TextureKind.BLOCK: 8}
+DEFAULT_EXTRACT_COLORS = {TextureKind.ITEM: 6, TextureKind.BLOCK: 8, TextureKind.ENTITY: 16}
 """Colors extracted from the reference when ``palette.max_colors`` is null."""
 
 _AUTO = "auto"
@@ -39,7 +39,8 @@ def _outline(spec: TextureSpec) -> str:
 def resolve_spec(spec: TextureSpec) -> TextureSpec:
     """Return ``spec`` with the defaults that depend on the texture kind made explicit.
 
-    ``post.tiling``: seamless for blocks, none for items. ``post.outline``: darken_base for items,
+    ``post.tiling``: seamless for blocks, none for items and entities. ``post.outline``:
+    darken_base for items,
     none for blocks (always none for mode='vanilla', which keeps the drawing).
     ``downscale.method``: edge_aware for items (mode without
     ``preserve_edges``), box for blocks. ``palette.max_colors`` with ``extract``: 6 for items, 8
@@ -54,11 +55,11 @@ def resolve_spec(spec: TextureSpec) -> TextureSpec:
     Raises:
         SpecError: If ``downscale.method`` names no registered downscaler.
     """
-    is_item = spec.kind is TextureKind.ITEM
+    tiles = spec.kind is TextureKind.BLOCK
     post = spec.post
     post = post.model_copy(
         update={
-            "tiling": ("none" if is_item else "seamless") if post.tiling == _AUTO else post.tiling,
+            "tiling": ("seamless" if tiles else "none") if post.tiling == _AUTO else post.tiling,
             "outline": _outline(spec),
         }
     )

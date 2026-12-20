@@ -50,11 +50,39 @@ def fake_animation() -> RGBAImage:
     return np.concatenate(frames, axis=0)
 
 
+GREEN = ("#2d5a1e", "#3f7f2a", "#57a83a", "#7fd15a")
+MOB_SIZE = (32, 64)  # (height, width): a 64x32 entity atlas
+MOB_HEAD = (slice(0, 16), slice(0, 32))  # green skin
+MOB_SHIRT = (slice(16, 32), slice(16, 40))  # cyan shirt
+MOB_HANDS = (slice(20, 28), slice(40, 48))  # green skin, outside the head area
+MOB_GHOST = (2, 34)  # (y, x): one semi-transparent green pixel
+MOB_GHOST_ALPHA = 100
+
+
+def _fill(img: RGBAImage, area: tuple[slice, slice], tones: tuple[str, ...]) -> None:
+    rows, cols = area
+    for y in range(rows.start, rows.stop):
+        for x in range(cols.start, cols.stop):
+            img[y, x] = rgba_of(tones[(x + y) % len(tones)])
+
+
+def fake_mob() -> RGBAImage:
+    """A 64x32 entity atlas: green head and hands, cyan shirt, one ghost pixel, the rest clear."""
+    img = np.zeros((*MOB_SIZE, 4), dtype=np.uint8)
+    _fill(img, MOB_HEAD, GREEN)
+    _fill(img, MOB_SHIRT, CYAN)
+    _fill(img, MOB_HANDS, GREEN)
+    y, x = MOB_GHOST
+    img[y, x] = (*rgba_of(GREEN[2])[:3], MOB_GHOST_ALPHA)
+    return img
+
+
 DEFAULT_TEXTURES = {
     "block/stone": fake_stone,
     "block/diamond_ore": fake_ore,
     "block/sea_lantern": fake_animation,
     "item/diamond_sword": fake_sword,
+    "entity/test_mob/test_mob": fake_mob,
 }
 
 

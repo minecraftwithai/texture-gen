@@ -13,10 +13,28 @@ from pydantic import Field, ValidationInfo, field_validator, model_validator
 from texture_gen.domain.base import DomainModel
 from texture_gen.domain.color import SNAKE_CASE, Color, PaletteSpec
 from texture_gen.domain.types import Face, LightDirection, Mode, TextureKind
-from texture_gen.domain.vanilla import VanillaSpec
+from texture_gen.domain.vanilla import ENTITY_PREFIX, VanillaSpec
 
 MODID_PATTERN = r"^[a-z0-9_.-]+$"
 _FACE_COVERAGE = frozenset({Face.TOP, Face.SIDE})
+
+
+def _check_entity_prefix(field: str, texture: str, kind: TextureKind) -> None:
+    """Entity textures (``entity/...``) go with ``kind='entity'`` and only with it (SPEC-017).
+
+    Raises:
+        ValueError: The prefix and the kind do not match, with what to use instead.
+    """
+    is_entity = texture.startswith(ENTITY_PREFIX)
+    if is_entity and kind is not TextureKind.ENTITY:
+        msg = f"'{field}' {texture!r} is an entity texture: set kind='entity'"
+        raise ValueError(msg)
+    if not is_entity and kind is TextureKind.ENTITY:
+        msg = (
+            f"kind='entity' needs an 'entity/...' texture in '{field}', e.g. "
+            f"'entity/zombie/zombie' (got {texture!r})"
+        )
+        raise ValueError(msg)
 
 
 class ReferenceSpec(DomainModel):
@@ -176,9 +194,15 @@ class TextureSpec(DomainModel):
         min_length=1,
         description="Texture/asset name in snake_case, e.g. 'cyan_ore'.",
     )
-    kind: TextureKind = Field(description="'item' or 'block'.")
+    kind: TextureKind = Field(
+        description="'item', 'block' or 'entity' (a mob texture atlas; mode='vanilla' only)."
+    )
     size: Literal[16, 32, 64] = Field(
-        default=16, description="Texture size in pixels (square). 16 is the vanilla size."
+        default=16,
+        description=(
+            "Texture size in pixels (square). 16 is the vanilla size. Ignored for kind='entity', "
+            "which keeps the size of the vanilla texture (e.g. 64x32)."
+        ),
     )
     seed: int = Field(
         default=0,
@@ -226,6 +250,17 @@ class TextureSpec(DomainModel):
         default=None, description="Export to a mod's assets. Null: only write to the work dir."
     )
 
+    @field_validator("mode")
+    @classmethod
+    def _entities_are_vanilla(cls, value: Mode, info: ValidationInfo) -> Mode:
+        if info.data.get("kind") is TextureKind.ENTITY and value is not Mode.VANILLA:
+            msg = (
+                "entities only work with mode='vanilla' for now (SPEC-017): recolor a vanilla "
+                "texture such as 'entity/zombie/zombie'; making a mob from scratch comes later"
+            )
+            raise ValueError(msg)
+        return value
+
     @field_validator("reference")
     @classmethod
     def _reference_matches_mode(
@@ -258,6 +293,11 @@ class TextureSpec(DomainModel):
         if mode is not Mode.VANILLA and value is not None:
             msg = "'vanilla' is only used with mode='vanilla'; remove it or change the mode"
             raise ValueError(msg)
+        kind = info.data.get("kind")
+        if value is not None and kind is not None:
+            _check_entity_prefix("texture", value.texture, kind)
+            if value.base is not None:
+                _check_entity_prefix("base", value.base, kind)
         return value
 
     @field_validator("faces")

@@ -6,14 +6,21 @@ The textures belong to Mojang: they are read from the user's game, never shipped
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, NonNegativeInt, PositiveInt
 
 from texture_gen.domain.base import DomainModel
 from texture_gen.domain.color import Color
 
-TEXTURE_PATTERN = r"^(block|item)/[a-z0-9_]+(/[a-z0-9_]+)*$"
-"""Vanilla texture name: ``block/<name>`` or ``item/<name>`` (path inside textures/, no .png)."""
+TEXTURE_PATTERN = r"^(block|item|entity)/[a-z0-9_]+(/[a-z0-9_]+)*$"
+"""Vanilla texture name: ``block/<name>``, ``item/<name>`` or ``entity/<path>`` (inside textures/,
+no .png)."""
 VERSION_PATTERN = r"^[0-9A-Za-z][0-9A-Za-z_.+-]*$"
+ENTITY_PREFIX = "entity/"
+"""Prefix of entity textures; they go with ``kind='entity'`` (SPEC-017)."""
+
+Area = tuple[NonNegativeInt, NonNegativeInt, PositiveInt, PositiveInt]
+"""A rectangle ``(x, y, width, height)`` in texture pixels. A plain alias, not ``type``: it stays
+inline in the JSON Schema instead of becoming a ``$defs`` entry without a description."""
 
 
 class RecolorSpec(DomainModel):
@@ -33,6 +40,13 @@ class RecolorSpec(DomainModel):
             "shading (lighter, darker, hue shift) is kept."
         )
     )
+    area: Area | None = Field(
+        default=None,
+        description=(
+            "Only pixels inside this rectangle [x, y, width, height] (texture pixels, read from "
+            "the preview grid), e.g. [16, 16, 24, 16] for a mob's shirt. Null: the whole texture."
+        ),
+    )
 
 
 class VanillaSpec(DomainModel):
@@ -40,7 +54,10 @@ class VanillaSpec(DomainModel):
 
     texture: str = Field(
         pattern=TEXTURE_PATTERN,
-        description="Vanilla texture, e.g. 'block/diamond_ore' or 'item/diamond_sword'.",
+        description=(
+            "Vanilla texture, e.g. 'block/diamond_ore', 'item/diamond_sword' or "
+            "'entity/zombie/zombie' (entities need kind='entity')."
+        ),
     )
     version: str | None = Field(
         default=None,
@@ -64,7 +81,7 @@ class ColorCount(DomainModel):
     """A color of a texture and how many pixels use it."""
 
     color: Color = Field(description="The color.")
-    pixels: int = Field(ge=1, description="Opaque pixels with this color.")
+    pixels: int = Field(ge=1, description="Visible pixels (alpha > 0) with this color.")
 
 
 class VanillaTextureInfo(DomainModel):

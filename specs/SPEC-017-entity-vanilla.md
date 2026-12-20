@@ -1,6 +1,6 @@
 # SPEC-017 — Mobs, fase 1: recolorir texturas de entidade vanilla
 
-- **Status:** Todo
+- **Status:** Review
 - **Fase:** 3
 - **Depende de:** SPEC-016 (base vanilla), SPEC-008, SPEC-009, SPEC-011, SPEC-013
 - **Pacotes afetados:** `src/texture_gen/domain/` (`types.py`, `spec.py`, `vanilla.py`),
@@ -98,27 +98,27 @@ o atlas inteiro com coordenadas, para escolher o que recolorir e corrigir pixels
   resultado deles não muda; os goldens da SPEC-016 têm de continuar iguais byte a byte, CA10).
 
 ## Critérios de aceite
-- [ ] CA1 Com um `.jar` sintético que tem `entity/test_mob/test_mob.png` (64×32, pele verde, camisa ciano, 1 pixel
+- [x] CA1 Com um `.jar` sintético que tem `entity/test_mob/test_mob.png` (64×32, pele verde, camisa ciano, 1 pixel
   semitransparente), `generate` com `kind='entity'`, `mode='vanilla'` grava textura 64×32, prévia, report e
   `.spec.json`; rodar o `.spec.json` de novo reproduz o PNG byte a byte.
-- [ ] CA2 `kind='entity'` com `describe`/`reference`, `entity/` com `kind='item'` e `block/` com `kind='entity'` →
+- [x] CA2 `kind='entity'` com `describe`/`reference`, `entity/` com `kind='item'` e `block/` com `kind='entity'` →
   erro de validação com mensagem que diz o que usar.
-- [ ] CA3 Duas regras por cor (`source` verde → vermelho, `source` ciano → preto-azulado) recolorem cada grupo sem
+- [x] CA3 Duas regras por cor (`source` verde → vermelho, `source` ciano → preto-azulado) recolorem cada grupo sem
   tocar no outro; alfa de todos os pixels igual ao original, inclusive o semitransparente (que também muda de cor).
-- [ ] CA4 `area` limita a regra ao retângulo: pixels do mesmo grupo de cor fora dele não mudam; `area` fora da
+- [x] CA4 `area` limita a regra ao retângulo: pixels do mesmo grupo de cor fora dele não mudam; `area` fora da
   textura → erro com o tamanho da textura.
-- [ ] CA5 Report de entidade traz `color_count`, `contrast`, `coverage`, `width`, `height`; não traz issues de
+- [x] CA5 Report de entidade traz `color_count`, `contrast`, `coverage`, `width`, `height`; não traz issues de
   silhueta, fragmentação, seamless nem órfãos; mais de 96 cores → aviso `TOO_MANY_COLORS`.
-- [ ] CA6 Prévia de entidade: atlas ampliado com grade a cada 8 px e números, paleta com até 24 cores e linha
+- [x] CA6 Prévia de entidade: atlas ampliado com grade a cada 8 px e números, paleta com até 24 cores e linha
   `VANILLA`/`NEW`; golden revisado visualmente.
-- [ ] CA7 `patch_texture` numa textura de entidade 64×32 aceita `x` até 63 e `y` até 31, recusa fora disso e refaz a
+- [x] CA7 `patch_texture` numa textura de entidade 64×32 aceita `x` até 63 e `y` até 31, recusa fora disso e refaz a
   prévia de entidade com o antes/depois.
-- [ ] CA8 MCP: `list_vanilla_textures(kind='entity')` lista só `entity/...`; `validate_texture(kind='entity')`
+- [x] CA8 MCP: `list_vanilla_textures(kind='entity')` lista só `entity/...`; `validate_texture(kind='entity')`
   funciona; `convert_image(kind='entity')` recusa com mensagem que aponta o modo vanilla; `instructions` falam de
   variantes de mob e ovos de spawn.
 - [ ] CA9 Verificação manual com o jogo real (dev): variantes de `entity/zombie/zombie`, `entity/creeper/creeper` e
   `entity/spider/spider` parecem vanilla na prévia e no jogo; limiar de cores calibrado.
-- [ ] CA10 Goldens e testes da SPEC-016 continuam passando sem mudança (item e bloco inalterados).
+- [x] CA10 Goldens e testes da SPEC-016 continuam passando sem mudança (item e bloco inalterados).
 
 ## Testes
 Unit: domínio (validações de `kind`/prefixo/`area`), recolor com `area` e alfa parcial (arrays), regras de validação
@@ -129,3 +129,14 @@ por `kind`, `entity_sheet` (tamanho e grade). Integração: serviço e MCP com o
 - 2026-12-20: SPEC escrita a partir da análise de mobs (o que a ferramenta já tem e o que falta). Fases 2 e 3
   registradas no Contexto; cada uma vira uma SPEC própria quando a fase 1 estiver pronta.
 - 2026-12-20: dev aprovou D1, D2 e D3 como propostas. SPEC pronta para implementar.
+- 2026-12-20, implementação:
+  - `TextureKind.ENTITY`; `Metrics.width`/`height` (só entidades); `RecolorSpec.area` (alias simples
+    `Area`, para ficar dentro do schema sem `$defs` sem descrição); `ENTITY_PREFIX` em `domain/vanilla.py`.
+  - Além do previsto: `_DEFAULT_METHOD` (downscale) e `DEFAULT_EXTRACT_COLORS` ganharam `ENTITY` (davam
+    `KeyError` no `resolve_spec`); `resolve_spec` só põe `tiling='seamless'` em blocos.
+  - `measure` separa os três `kind` com `match`; entidade não mede órfãos, componentes nem simetria.
+  - `color_counts` (catálogo) também passou a contar pixels com alfa > 0 (coerente com D3).
+  - Prévia: `atlas_grid_overlay` (grade a cada 8 px), `top_color_entries`/`top_color_swatches` (24 mais
+    usadas + "+N"), `entity_panels`/`entity_sheet`; golden `preview/entity_sheet` revisado.
+  - Teste rápido com o jogo real (26.4.1): `entity/zombie/zombie` (64x64, 37 cores) recolorido com
+    `source='auto'` muda só a pele; report sem issues. CA9 (zumbi, creeper e aranha no jogo) fica com o dev.

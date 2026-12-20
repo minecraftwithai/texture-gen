@@ -40,6 +40,12 @@ Default for mod content: start from the closest VANILLA texture of the user's ga
 - tool or weapon: 'item/diamond_<tool>' with recolor [{"source": "<blade color>", "to": ...}]
   (take the source color from get_vanilla_texture, so the handle keeps its color);
 - gem or ingot: 'item/diamond', 'item/emerald', 'item/iron_ingot', ...
+- mob variant: kind='entity' with texture 'entity/<mob>/<mob>' (e.g. entity/zombie/zombie). The
+  atlas keeps its vanilla size (64x32, 64x64...). Recolor with one rule per part:
+  [{"source": "<skin color>", "to": ...}, {"source": "<shirt color>", "to": ...}], taking the
+  source colors from get_vanilla_texture; add "area": [x, y, width, height] (read on the preview's
+  8 px grid) to limit a rule to one region. Its spawn egg is an item: 'item/<mob>_spawn_egg'.
+  Mobs from scratch (new shapes, geometry) are not available yet.
 Find names with list_vanilla_textures and look at one with get_vanilla_texture. If the game is not
 found, ask the user before calling download_minecraft (official client from Mojang, ~40 MB).
 
@@ -155,7 +161,10 @@ def build_server(
     @server.tool(structured_output=False)
     def convert_image(
         image_path: Annotated[str, Field(description="Reference image (PNG, JPG or WebP).")],
-        kind: Annotated[TextureKind, Field(description="'item' or 'block'.")],
+        kind: Annotated[
+            TextureKind,
+            Field(description="'item' or 'block' (entities: use mode='vanilla' instead)."),
+        ],
         name: Annotated[str, Field(description="Texture name in snake_case, e.g. 'ember_sword'.")],
         size: Annotated[Size, Field(description="Texture size in pixels.")] = 16,
         max_colors: Annotated[
@@ -179,7 +188,7 @@ def build_server(
     @server.tool()
     def validate_texture(
         texture_path: Annotated[str, Field(description="The PNG to check.")],
-        kind: Annotated[TextureKind, Field(description="'item' or 'block'.")],
+        kind: Annotated[TextureKind, Field(description="'item', 'block' or 'entity'.")],
     ) -> dict[str, Any]:
         """Measure a texture PNG and list its issues (nothing is written)."""
         with _tool_errors():
@@ -193,7 +202,8 @@ def build_server(
             str, Field(description="Part of the name, e.g. 'ore' or 'sword'. Empty: all.")
         ] = "",
         kind: Annotated[
-            Literal["block", "item"] | None, Field(description="Only blocks or only items.")
+            Literal["block", "item", "entity"] | None,
+            Field(description="Only blocks, items or entities (mob textures)."),
         ] = None,
         version: Annotated[
             str | None, Field(description="Minecraft version; null: newest installed release.")

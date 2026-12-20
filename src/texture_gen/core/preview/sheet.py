@@ -8,9 +8,9 @@ import numpy as np
 from texture_gen.core.preview.canvas import SHEET_BG, canvas, check_rgba, paste
 from texture_gen.core.preview.cube import iso_cube
 from texture_gen.core.preview.font import render_text, text_size
-from texture_gen.core.preview.grid import pixel_grid_overlay
+from texture_gen.core.preview.grid import atlas_grid_overlay, pixel_grid_overlay
 from texture_gen.core.preview.slot import inventory_slot
-from texture_gen.core.preview.swatches import palette_swatches
+from texture_gen.core.preview.swatches import palette_swatches, top_color_swatches
 from texture_gen.core.preview.upscale import tile_grid, upscale
 from texture_gen.domain.color import Palette
 from texture_gen.domain.types import Face, RGBAImage
@@ -30,6 +30,10 @@ GRID_TARGET = 256
 SLOT_TARGET = 128
 TILE_TARGET = 240
 CUBE_TARGET = 256
+ATLAS_TARGET = 512
+"""Longest side of the enlarged atlas in an entity sheet (SPEC-017)."""
+ATLAS_STEP = 8
+"""Texture pixels between the grid lines (and coordinate labels) of an entity atlas."""
 FACES_PER_ROW = 3
 FACE_ORDER = (Face.ALL, Face.TOP, Face.BOTTOM, Face.SIDE, Face.FRONT, Face.BACK)
 
@@ -192,6 +196,34 @@ def block_panels(
 def block_sheet(faces: Mapping[Face, RGBAImage], palette: Palette | None = None) -> RGBAImage:
     """The preview sheet of a block (see :func:`block_panels`)."""
     return compose_sheet(block_panels(faces, palette))
+
+
+def entity_panels(img: RGBAImage) -> list[list[Panel]]:
+    """Panels of an entity (mob) sheet: ``[atlas + 8 px coordinate grid] [most used colors]``.
+
+    The atlas is enlarged by the largest integer factor that keeps its longest side within
+    :data:`ATLAS_TARGET` (64 px → ×8, 128 → ×4, 256 → ×2). Grid lines and labels every
+    :data:`ATLAS_STEP` pixels give the coordinates of recolor ``area`` and ``patch_texture``.
+
+    Args:
+        img: The entity texture, RGBA ``(H, W, 4)`` (not necessarily square).
+
+    Returns:
+        One row of panels.
+    """
+    check_rgba(img, "entity texture")
+    factor = _factor(ATLAS_TARGET, max(img.shape[:2]))
+    return [
+        [
+            Panel(f"ATLAS ×{factor}", atlas_grid_overlay(img, factor, ATLAS_STEP)),
+            Panel("PALETTE", top_color_swatches(img)),
+        ]
+    ]
+
+
+def entity_sheet(img: RGBAImage) -> RGBAImage:
+    """The preview sheet of an entity texture (see :func:`entity_panels`)."""
+    return compose_sheet(entity_panels(img))
 
 
 def comparison_row(before: RGBAImage, after: RGBAImage) -> list[Panel]:

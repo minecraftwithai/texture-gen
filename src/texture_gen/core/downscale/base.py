@@ -27,7 +27,11 @@ class Downscaler(Protocol):
 
 
 _DOWNSCALERS: dict[str, Downscaler] = {}
-_DEFAULT_METHOD = {TextureKind.ITEM: "edge_aware", TextureKind.BLOCK: "box"}
+_DEFAULT_METHOD = {
+    TextureKind.ITEM: "edge_aware",
+    TextureKind.BLOCK: "box",
+    TextureKind.ENTITY: "box",  # entities are never downscaled yet (SPEC-017); keeps resolve total
+}
 
 
 def register_downscaler[D: Downscaler](name: str) -> Callable[[D], D]:

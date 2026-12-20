@@ -264,6 +264,49 @@ async def test_vanilla_tools(vanilla_server: MCPServer) -> None:
         assert downloaded["version"] == "2.0"
 
 
+async def test_entity_tools(vanilla_server: MCPServer, sword: Path) -> None:
+    """SPEC-017 CA8."""
+    async with Client(vanilla_server) as client:
+        assert client.instructions is not None
+        assert "entity/" in client.instructions
+        assert "spawn_egg" in client.instructions
+
+        listing = json.loads(
+            _text(await client.call_tool("list_vanilla_textures", {"kind": "entity"}))
+        )
+        assert listing["textures"] == ["entity/test_mob/test_mob"]
+
+        made = await client.call_tool(
+            "generate_texture",
+            {
+                "spec": {
+                    "name": "ruby_mob",
+                    "kind": "entity",
+                    "mode": "vanilla",
+                    "vanilla": {
+                        "texture": "entity/test_mob/test_mob",
+                        "recolor": [{"source": "#57a83a", "to": "#b0283a"}],
+                    },
+                }
+            },
+        )
+        _check_preview(made)
+        path = json.loads(_text(made))["texture_paths"][0]
+
+        validated = json.loads(
+            _text(
+                await client.call_tool("validate_texture", {"texture_path": path, "kind": "entity"})
+            )
+        )
+        assert validated["metrics"]["width"] == 64
+
+        refused = await client.call_tool(
+            "convert_image", {"image_path": str(sword), "kind": "entity", "name": "mob"}
+        )
+        assert refused.is_error
+        assert "mode='vanilla'" in _text(refused)
+
+
 async def test_missing_vanilla_texture_is_a_tool_error(vanilla_server: MCPServer) -> None:
     async with Client(vanilla_server) as client:
         result = await client.call_tool("get_vanilla_texture", {"texture": "block/ruby_ore"})

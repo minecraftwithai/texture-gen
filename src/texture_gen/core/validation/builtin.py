@@ -9,7 +9,9 @@ from texture_gen.core.validation.rules import register_rule
 from texture_gen.domain.report import Issue, Metrics
 from texture_gen.domain.types import RGBAImage, Severity, TextureKind
 
-BOTH = frozenset(TextureKind)
+BOTH = frozenset({TextureKind.ITEM, TextureKind.BLOCK})
+"""Items and blocks. Not every kind: an entity atlas only gets the rules that name it."""
+ALL_KINDS = frozenset(TextureKind)
 ITEM = frozenset({TextureKind.ITEM})
 BLOCK = frozenset({TextureKind.BLOCK})
 
@@ -18,17 +20,28 @@ def _issue(severity: Severity, code: str, message: str, hint: str) -> list[Issue
     return [Issue(severity=severity, code=code, message=message, hint=hint)]
 
 
-@register_rule("TOO_MANY_COLORS", BOTH)
+@register_rule("TOO_MANY_COLORS", ALL_KINDS)
 def too_many_colors(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> list[Issue]:
-    """More distinct colors than ``post.max_colors``."""
+    """More colors than ``post.max_colors`` (error), or an entity past its limit (warning)."""
     count = metrics.color_count
-    if ctx.max_colors is None or count is None or count <= ctx.max_colors:
+    if count is None:
+        return []
+    if ctx.max_colors is not None:
+        if count <= ctx.max_colors:
+            return []
+        return _issue(
+            Severity.ERROR,
+            "TOO_MANY_COLORS",
+            f"{count} colors, more than max_colors={ctx.max_colors}",
+            "Reduce palette.max_colors or enable post.clamp",
+        )
+    if ctx.kind is not TextureKind.ENTITY or count <= t.ENTITY_MAX_COLORS:
         return []
     return _issue(
-        Severity.ERROR,
+        Severity.WARNING,
         "TOO_MANY_COLORS",
-        f"{count} colors, more than max_colors={ctx.max_colors}",
-        "Reduce palette.max_colors or enable post.clamp",
+        f"{count} colors, more than the {t.ENTITY_MAX_COLORS} expected in a mob texture",
+        "Check the recolor rules: a 'source' that is too broad, or overlapping 'area's",
     )
 
 
@@ -46,7 +59,7 @@ def orphans(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> list[Is
     )
 
 
-@register_rule("LOW_CONTRAST", BOTH)
+@register_rule("LOW_CONTRAST", ALL_KINDS)
 def low_contrast(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> list[Issue]:
     """Lightness range too small to read the shading."""
     value = metrics.contrast

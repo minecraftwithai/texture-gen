@@ -157,4 +157,13 @@ def test_pure_black_outline() -> None:
 
 @pytest.mark.parametrize("rule", list_rules(), ids=lambda r: r.code)
 def test_rules_declare_kinds(rule: object) -> None:
-    assert rule.applies_to <= {TextureKind.ITEM, TextureKind.BLOCK}
+    assert rule.applies_to <= set(TextureKind)
+
+
+ENTITY_RULES = {"TOO_MANY_COLORS", "LOW_CONTRAST"}
+
+
+@pytest.mark.parametrize("rule", list_rules(), ids=lambda r: r.code)
+def test_only_general_rules_run_on_entities(rule: object) -> None:
+    """SPEC-017: adding ENTITY must not switch on item/block rules (ORPHANS included)."""
+    assert (TextureKind.ENTITY in rule.applies_to) == (rule.code in ENTITY_RULES)

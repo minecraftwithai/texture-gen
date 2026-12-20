@@ -26,7 +26,7 @@ Arquitetura geral: [`../PLAN.md`](../PLAN.md).
 | [014](SPEC-014-claude-skill.md) | Skill do Claude | 5 | 012 | — | Todo |
 | [015](SPEC-015-docs.md) | Documentação MkDocs | 6 | 000 | — | Todo |
 | [016](SPEC-016-vanilla-base.md) | Base vanilla (recolorir texturas do jogo) | 3 | 002, 009, 011, 013 | — | In progress |
-| [017](SPEC-017-entity-vanilla.md) | Mobs, fase 1: recolorir texturas de entidade vanilla | 3 | 016, 008, 009, 011, 013 | — | Todo |
+| [017](SPEC-017-entity-vanilla.md) | Mobs, fase 1: recolorir texturas de entidade vanilla | 3 | 016, 008, 009, 011, 013 | — | Review |
 
 Status possíveis: `Todo` → `In progress` → `Review` → `Done` (ou `Blocked`, com motivo).
 

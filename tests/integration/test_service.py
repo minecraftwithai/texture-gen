@@ -315,6 +315,74 @@ def test_vanilla_catalog(vanilla_service: TextureService) -> None:
     assert info.preview_path.is_file()
 
 
+# --------------------------------------------------------------------------- entities (SPEC-017)
+
+RUBY_MOB = {
+    "name": "ruby_mob",
+    "kind": "entity",
+    "mode": "vanilla",
+    "vanilla": {
+        "texture": "entity/test_mob/test_mob",
+        "recolor": [
+            {"source": "#57a83a", "to": "#b0283a"},
+            {"source": "#4aedd9", "to": "#1c2440", "area": [16, 16, 24, 16]},
+        ],
+    },
+}
+
+
+def test_entity_generate_keeps_size_and_reproduces(
+    vanilla_service: TextureService, tmp_path: Path
+) -> None:
+    first = vanilla_service.generate(TextureSpec.model_validate(RUBY_MOB))
+    folder = tmp_path / "out" / "ruby_mob"
+    assert first.texture_paths == (folder / "ruby_mob.png",)
+    assert first.preview_paths == (folder / "ruby_mob_preview.png",)
+    assert first.preview_paths[0].is_file()
+    assert _pixels(first.texture_paths[0]).shape == (32, 64, 4)
+    report = Report.model_validate_json((folder / "ruby_mob.report.json").read_text("utf-8"))
+    assert report.to_json() == first.report.to_json()
+    assert first.report.metrics.width == 64
+    assert first.report.metrics.height == 32
+    saved = TextureSpec.model_validate_json((folder / "ruby_mob.spec.json").read_text("utf-8"))
+    assert saved.vanilla is not None
+    assert saved.vanilla.version == "2.0"
+    again = vanilla_service.generate(saved)
+    assert again.texture_paths[0].read_bytes() == first.texture_paths[0].read_bytes()
+
+
+def test_entity_patch_bounds(vanilla_service: TextureService) -> None:
+    result = vanilla_service.generate(TextureSpec.model_validate(RUBY_MOB))
+    texture = result.texture_paths[0]
+    patched = vanilla_service.patch(texture, [PixelEdit(x=63, y=31, color=Color("#ff00ff"))])
+    assert patched.report.metrics.width == 64
+    with Image.open(texture) as png:
+        assert png.convert("RGBA").getpixel((63, 31)) == (255, 0, 255, 255)
+    with pytest.raises(SpecError, match=r"64x32"):
+        vanilla_service.patch(texture, [PixelEdit(x=64, y=0, color=Color("#ff00ff"))])
+    with pytest.raises(SpecError, match=r"64x32"):
+        vanilla_service.patch(texture, [PixelEdit(x=0, y=32, color=Color("#ff00ff"))])
+
+
+def test_entity_validate_and_convert(vanilla_service: TextureService, sword_ref: Path) -> None:
+    result = vanilla_service.generate(TextureSpec.model_validate(RUBY_MOB))
+    report = vanilla_service.validate(result.texture_paths[0], TextureKind.ENTITY)
+    assert report.metrics.width == 64
+    assert "ORPHANS" not in {issue.code for issue in report.issues}
+    with pytest.raises(SpecError, match=r"mode='vanilla'"):
+        vanilla_service.convert(sword_ref, TextureKind.ENTITY, "mob")
+
+
+def test_entity_catalog(vanilla_service: TextureService) -> None:
+    listing = vanilla_service.vanilla_textures(kind="entity")
+    assert listing.textures == ("entity/test_mob/test_mob",)
+    info = vanilla_service.vanilla_texture("entity/test_mob/test_mob")
+    assert info.size == 64
+    assert info.preview_path.is_file()
+    with Image.open(info.preview_path) as png:
+        assert png.size[0] >= 64 * 8
+
+
 def test_download_goes_through_the_library(tmp_path: Path) -> None:
     from helpers.vanilla import install, version_json  # noqa: PLC0415
     from texture_gen.infra.vanilla import VanillaLibrary  # noqa: PLC0415

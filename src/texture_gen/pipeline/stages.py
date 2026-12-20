@@ -23,6 +23,7 @@ from texture_gen.core.preview import (
     block_panels,
     comparison_row,
     compose_sheet,
+    entity_panels,
     item_panels,
 )
 from texture_gen.core.validation import ValidationContext, validate
@@ -177,11 +178,11 @@ class LoadVanilla:
     name: str = "load_vanilla"
 
     def __call__(self, ctx: PipelineContext) -> PipelineContext:
-        """Load the texture; its side must equal ``spec.size``."""
+        """Load the texture; its side must equal ``spec.size`` (entities keep any size)."""
         vanilla = _vanilla(ctx.spec)
         source = self.load_vanilla(vanilla.texture, vanilla.version)
         side = max(source.shape[:2])
-        if side != ctx.spec.size:
+        if ctx.spec.kind is not TextureKind.ENTITY and side != ctx.spec.size:
             msg = (
                 f"vanilla texture {vanilla.texture!r} is {side} px: set size={side} "
                 "(vanilla textures keep their size)"
@@ -323,7 +324,7 @@ class Validate:
 
 @dataclass(frozen=True)
 class RenderPreview:
-    """Compose the preview sheet (SPEC-009): item sheet or block sheet.
+    """Compose the preview sheet (SPEC-009): item, block or entity sheet (SPEC-017).
 
     In mode='vanilla' a last row shows the vanilla texture next to the result.
     """
@@ -334,10 +335,13 @@ class RenderPreview:
         """Render the sheet with the resolved palette."""
         faces = ctx.require_faces()
         main = faces[_main_face(faces)]
-        if ctx.spec.kind is TextureKind.ITEM:
-            rows = item_panels(main, ctx.palette)
-        else:
-            rows = block_panels(faces, ctx.palette)
+        match ctx.spec.kind:
+            case TextureKind.ITEM:
+                rows = item_panels(main, ctx.palette)
+            case TextureKind.BLOCK:
+                rows = block_panels(faces, ctx.palette)
+            case TextureKind.ENTITY:
+                rows = entity_panels(main)
         if ctx.spec.mode is Mode.VANILLA and ctx.source is not None:
             rows.append(comparison_row(ctx.source, main))
         return replace(ctx, preview=compose_sheet(rows))

@@ -91,3 +91,51 @@ def pixel_grid_overlay(img: RGBAImage, factor: int) -> RGBAImage:
         y = min(max(y, top), out.shape[0] - label.shape[0])
         paste(out, label, y, left - LABEL_PAD - label.shape[1])
     return out
+
+
+def atlas_grid_overlay(img: RGBAImage, factor: int, step: int = 8) -> RGBAImage:
+    """Enlarge an atlas (entity texture) with a grid every ``step`` pixels and their coordinates.
+
+    Unlike :func:`pixel_grid_overlay` (one line per pixel), lines run only along multiples of
+    ``step`` texture pixels, and the labels are those multiples: ``0, 8, 16 …`` on the top (x) and
+    the left (y). Their text scale is 2 when the widest label fits in ``step * factor`` pixels.
+
+    Args:
+        img: RGBA image ``(H, W, 4)``, any width and height.
+        factor: Integer zoom, at least 1.
+        step: Texture pixels between grid lines, at least 1.
+
+    Returns:
+        An opaque image: the enlarged atlas with label margins on the top and left.
+
+    Raises:
+        GenerationError: If ``img`` is not RGBA or ``factor``/``step`` is below 1.
+    """
+    check_rgba(img)
+    check_positive(factor, "factor")
+    check_positive(step, "step")
+    h, w = img.shape[:2]
+    body = upscale(img, factor)
+    pitch = step * factor
+    lines = np.zeros(body.shape[:2], dtype=bool)
+    lines[::pitch, :] = True
+    lines[:, ::pitch] = True
+    body[lines, :3] = _contrast(body[lines, :3])
+
+    widest_text = str(max(0, (max(h, w) - 1) // step * step))
+    scale = 2 if text_size(widest_text, 2)[1] + LABEL_PAD <= pitch else 1
+    text_h, _ = text_size("0", scale)
+    _, widest_y = text_size(str((h - 1) // step * step), scale)
+    top = text_h + 2 * LABEL_PAD
+    left = widest_y + 2 * LABEL_PAD
+    out = canvas(top + h * factor, left + w * factor, SHEET_BG)
+    out[top:, left:] = body
+    for k in range(0, w, step):
+        label = render_text(str(k), scale)
+        x = min(left + k * factor, out.shape[1] - label.shape[1])
+        paste(out, label, LABEL_PAD, x)
+    for k in range(0, h, step):
+        label = render_text(str(k), scale)
+        y = min(top + k * factor, out.shape[0] - label.shape[0])
+        paste(out, label, y, left - LABEL_PAD - label.shape[1])
+    return out

@@ -13,7 +13,7 @@ from texture_gen.core.color.presets import get_preset, list_presets
 from texture_gen.core.generators import list_generators
 from texture_gen.core.patch import apply_patch
 from texture_gen.core.preprocess import list_removers, register_remover
-from texture_gen.core.preview import block_sheet, item_sheet
+from texture_gen.core.preview import block_sheet, entity_sheet, item_sheet
 from texture_gen.core.validation import ValidationContext, validate
 from texture_gen.core.vanilla import color_counts
 from texture_gen.domain.catalog import GeneratorInfo, PaletteInfo
@@ -22,7 +22,12 @@ from texture_gen.domain.patch import PixelEdit
 from texture_gen.domain.report import Report, TextureResult
 from texture_gen.domain.spec import ExportSpec, TextureSpec
 from texture_gen.domain.types import Face, Mode, RGBAImage, TextureKind
-from texture_gen.domain.vanilla import VanillaDownload, VanillaTextureInfo, VanillaTextureList
+from texture_gen.domain.vanilla import (
+    ENTITY_PREFIX,
+    VanillaDownload,
+    VanillaTextureInfo,
+    VanillaTextureList,
+)
 from texture_gen.errors import ExportError, GenerationError, SpecError
 from texture_gen.infra.image_io import load_image, save_png
 from texture_gen.infra.rembg_remover import RembgRemover
@@ -186,7 +191,7 @@ class TextureService:
 
         Args:
             texture: The PNG to check.
-            kind: Item or block: decides which rules apply.
+            kind: Item, block or entity: decides which metrics and rules apply.
 
         Returns:
             The report (``spec`` is null).
@@ -226,7 +231,7 @@ class TextureService:
     def vanilla_textures(
         self,
         contains: str = "",
-        kind: Literal["block", "item"] | None = None,
+        kind: Literal["block", "item", "entity"] | None = None,
         version: str | None = None,
     ) -> VanillaTextureList:
         """Vanilla texture names of the user's Minecraft, filtered by substring and kind.
@@ -248,7 +253,12 @@ class TextureService:
         """
         resolved = self._vanilla.resolve_version(version)
         img = self._vanilla.read_texture(texture, resolved)
-        sheet = item_sheet(img) if texture.startswith("item/") else block_sheet({Face.ALL: img})
+        if texture.startswith(ENTITY_PREFIX):
+            sheet = entity_sheet(img)
+        elif texture.startswith("item/"):
+            sheet = item_sheet(img)
+        else:
+            sheet = block_sheet({Face.ALL: img})
         preview = self._workdir / VANILLA_PREVIEWS / f"{texture.replace('/', '_')}_preview.png"
         save_png(sheet, preview)
         return VanillaTextureInfo(

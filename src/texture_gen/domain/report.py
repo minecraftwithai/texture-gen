@@ -35,12 +35,16 @@ class Metrics(DomainModel):
         default=None, ge=0.0, description="Lightness range (OKLab L, max - min) of opaque pixels."
     )
     tiling_score: float | None = _ratio("How well opposite edges match (blocks). 1 is seamless.")
-    coverage: float | None = _ratio("Fraction of opaque pixels (items).")
+    coverage: float | None = _ratio(
+        "Fraction of opaque pixels (items); of visible pixels, alpha > 0 (entities)."
+    )
     components: int | None = _count("Connected opaque regions (items). 1 is ideal.")
     symmetry: float | None = _ratio("Mirror symmetry, informative only.")
     silhouette_iou: float | None = _ratio(
         "IoU between the texture and the reference silhouette (mode='reference')."
     )
+    width: int | None = _count("Texture width in pixels (entities, whose atlas is not square).")
+    height: int | None = _count("Texture height in pixels (entities).")
 
 
 class Issue(DomainModel):
