@@ -35,12 +35,33 @@ class Metrics(DomainModel):
         default=None, ge=0.0, description="Lightness range (OKLab L, max - min) of opaque pixels."
     )
     tiling_score: float | None = _ratio("How well opposite edges match (blocks). 1 is seamless.")
-    coverage: float | None = _ratio("Fraction of opaque pixels (items).")
+    coverage: float | None = _ratio(
+        "Fraction of opaque pixels (items); of visible pixels, alpha > 0 (entities)."
+    )
     components: int | None = _count("Connected opaque regions (items). 1 is ideal.")
     symmetry: float | None = _ratio("Mirror symmetry, informative only.")
     silhouette_iou: float | None = _ratio(
         "IoU between the texture and the reference silhouette (mode='reference')."
     )
+    uv_coverage: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Entity painted on a model (SPEC-020): fraction of the faces of its solid (not "
+            "overlay) parts that are painted; 1 = every face."
+        ),
+    )
+    reference_distance: float | None = Field(
+        default=None,
+        ge=0.0,
+        description=(
+            "Mean OKLab distance from the visible pixels to the nearest color group of the "
+            "reference image (compose with 'reference'); 0 = only the image's colors."
+        ),
+    )
+    width: int | None = _count("Texture width in pixels (entities, whose atlas is not square).")
+    height: int | None = _count("Texture height in pixels (entities).")
 
 
 class Issue(DomainModel):
@@ -107,3 +128,7 @@ class TextureResult(DomainModel):
     texture_paths: tuple[Path, ...] = Field(description="Generated texture PNGs (one per face).")
     preview_paths: tuple[Path, ...] = Field(description="Preview sheets for review.")
     report: Report = Field(description="Validation report.")
+    model_path: Path | None = Field(
+        default=None,
+        description="Entity painted on a model: the Blockbench project ('<name>.bbmodel').",
+    )

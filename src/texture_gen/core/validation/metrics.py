@@ -7,6 +7,8 @@ from scipy import ndimage
 from texture_gen.core.color.oklab import delta_e, srgb_to_oklab
 from texture_gen.core.color.quantize import ALPHA_THRESHOLD
 from texture_gen.core.downscale.base import make_grid
+from texture_gen.core.model.uv import solid_mask
+from texture_gen.core.reference import reference_distance
 from texture_gen.core.validation.context import ValidationContext
 from texture_gen.core.validation.thresholds import (
     REFERENCE_CELL_OPAQUE,
@@ -178,15 +180,26 @@ def measure(img: RGBAImage, ctx: ValidationContext) -> Metrics:
         "palette_compliance": (
             None if ctx.palette is None else palette_compliance(img, ctx.palette)
         ),
-        "orphan_pixels": orphan_pixels(img, wrap=ctx.wraps),
         "contrast": contrast(img),
     }
-    if ctx.kind is TextureKind.BLOCK:
-        values["tiling_score"] = tiling_score(img)
-    else:
-        values["coverage"] = float(mask.mean())
-        values["components"] = components(mask)
-        values["symmetry"] = symmetry(mask)
-        if ctx.reference_mask is not None:
-            values["silhouette_iou"] = silhouette_iou(mask, ctx.reference_mask)
+    match ctx.kind:
+        case TextureKind.BLOCK:
+            values["orphan_pixels"] = orphan_pixels(img, wrap=ctx.wraps)
+            values["tiling_score"] = tiling_score(img)
+        case TextureKind.ITEM:
+            values["orphan_pixels"] = orphan_pixels(img, wrap=ctx.wraps)
+            values["coverage"] = float(mask.mean())
+            values["components"] = components(mask)
+            values["symmetry"] = symmetry(mask)
+            if ctx.reference_mask is not None:
+                values["silhouette_iou"] = silhouette_iou(mask, ctx.reference_mask)
+        case TextureKind.ENTITY:
+            values["coverage"] = float((img[..., 3] > 0).mean())
+            values["height"], values["width"] = (int(n) for n in img.shape[:2])
+            if ctx.model is not None:
+                solid = solid_mask(ctx.model)
+                painted = (img[..., 3] > 0) & solid
+                values["uv_coverage"] = float(painted.sum() / max(int(solid.sum()), 1))
+    if ctx.reference_colors is not None:
+        values["reference_distance"] = reference_distance(img, ctx.reference_colors)
     return Metrics.model_validate(values)

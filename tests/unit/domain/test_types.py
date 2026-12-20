@@ -4,8 +4,8 @@ from texture_gen.domain.types import Face, LightDirection, Mode, RGBAImage, Seve
 
 
 def test_enum_values_are_the_json_strings() -> None:
-    assert [k.value for k in TextureKind] == ["item", "block"]
-    assert [m.value for m in Mode] == ["describe", "reference", "vanilla"]
+    assert [k.value for k in TextureKind] == ["item", "block", "entity"]
+    assert [m.value for m in Mode] == ["describe", "reference", "vanilla", "compose"]
     assert [f.value for f in Face] == ["all", "top", "bottom", "side", "front", "back"]
     assert [d.value for d in LightDirection] == ["top_left", "top", "left"]
     assert [s.value for s in Severity] == ["info", "warning", "error"]

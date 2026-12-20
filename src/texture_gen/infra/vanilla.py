@@ -198,7 +198,7 @@ class VanillaLibrary:
         self,
         version: str | None = None,
         contains: str = "",
-        kind: Literal["block", "item"] | None = None,
+        kind: Literal["block", "item", "entity"] | None = None,
     ) -> list[str]:
         """Texture names (``block/stone``) of a version, filtered by substring and kind, sorted."""
         with zipfile.ZipFile(self._installed(version).jar) as jar:

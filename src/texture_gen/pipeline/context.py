@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from numpy.typing import NDArray
 
+from texture_gen.core.reference import Clusters
 from texture_gen.domain.color import Palette
 from texture_gen.domain.report import Report
 from texture_gen.domain.spec import TextureSpec
@@ -24,6 +25,8 @@ class PipelineContext:
             vanilla texture (mode='vanilla').
         base: Vanilla texture the source is drawn over, e.g. stone under an ore.
         reference_mask: Full-resolution silhouette of the prepared reference (items).
+        guide: Color groups of the reference image of a compose spec (SPEC-019).
+        emissive: Glowing layer of an entity painted on a model, if a material is emissive.
         palette: Resolved palette.
         faces: Texture per face; items and reference blocks use ``Face.ALL`` only.
         report: Validation report.
@@ -36,6 +39,8 @@ class PipelineContext:
     source: RGBAImage | None = None
     base: RGBAImage | None = None
     reference_mask: NDArray[np.bool_] | None = None
+    guide: Clusters | None = None
+    emissive: RGBAImage | None = None
     palette: Palette | None = None
     faces: Mapping[Face, RGBAImage] = field(default_factory=dict)
     report: Report | None = None

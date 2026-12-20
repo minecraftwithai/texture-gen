@@ -16,6 +16,8 @@ PER_COLUMN = 16
 """Swatches per column; more colors open a new column."""
 MAX_SWATCHES = 64
 """At most this many entries; past it, the last one says how many colors were left out."""
+TOP_COLORS = 24
+"""Colors listed by :func:`top_color_swatches` (entity previews, SPEC-017)."""
 TEXT_SCALE = 2
 BORDER: RGB = (90, 90, 90)
 _FRAME = SWATCH + 2
@@ -66,14 +68,51 @@ def palette_swatches(img: RGBAImage, palette: Palette | None = None) -> RGBAImag
         An opaque image.
     """
     colors = used_colors(img, palette)
-    if not colors:
+    entries: list[Color | str] = list(colors)
+    if len(colors) > MAX_SWATCHES:
+        entries = [*colors[: MAX_SWATCHES - 1], f"+{len(colors) - MAX_SWATCHES + 1}"]
+    return _draw_entries(entries)
+
+
+def top_color_entries(img: RGBAImage, limit: int = TOP_COLORS) -> list[Color | str]:
+    """The ``limit`` most used visible colors (alpha > 0), then ``"+N"`` for the colors left out.
+
+    Args:
+        img: RGBA image (e.g. an entity atlas, whose colors are many and partly transparent).
+        limit: Colors to list, at least 1.
+
+    Returns:
+        Colors by pixel count, most used first (ties by hex), and a final ``"+N"`` if any are left.
+    """
+    check_rgba(img)
+    pixels = img[img[..., 3] > 0][:, :3]
+    if len(pixels) == 0:
+        return []
+    values, counts = np.unique(pixels, axis=0, return_counts=True)
+    colors = [Color.from_rgba(*(int(c) for c in value)) for value in values]
+    order = sorted(range(len(colors)), key=lambda i: (-int(counts[i]), colors[i].to_hex()))
+    entries: list[Color | str] = [colors[i] for i in order[:limit]]
+    if len(colors) > limit:
+        entries.append(f"+{len(colors) - limit}")
+    return entries
+
+
+def top_color_swatches(img: RGBAImage, limit: int = TOP_COLORS) -> RGBAImage:
+    """Draw :func:`top_color_entries` as framed swatches with their hex codes.
+
+    Returns:
+        An opaque image (a small "NONE" panel when no pixel is visible).
+    """
+    return _draw_entries(top_color_entries(img, limit))
+
+
+def _draw_entries(entries: list[Color | str]) -> RGBAImage:
+    """Swatches (or ``"+N"`` text) in columns of :data:`PER_COLUMN`; "NONE" when empty."""
+    if not entries:
         text = render_text("NONE", TEXT_SCALE)
         out = canvas(text.shape[0], text.shape[1], SHEET_BG)
         paste(out, text, 0, 0)
         return out
-    entries: list[Color | str] = list(colors)
-    if len(colors) > MAX_SWATCHES:
-        entries = [*colors[: MAX_SWATCHES - 1], f"+{len(colors) - MAX_SWATCHES + 1}"]
 
     text_h, text_w = text_size("RRGGBB", TEXT_SCALE)
     column_w = _FRAME + _TEXT_GAP + text_w

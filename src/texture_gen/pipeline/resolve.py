@@ -1,11 +1,13 @@
 """Turn every 'auto' of a spec into the concrete value the pipeline will use."""
 
 from texture_gen.core.downscale import default_method, list_downscalers
+from texture_gen.core.model import resolve_model
+from texture_gen.domain.model import ModelSpec
 from texture_gen.domain.spec import DownscaleSpec, TextureSpec
 from texture_gen.domain.types import Mode, TextureKind
 from texture_gen.errors import SpecError
 
-DEFAULT_EXTRACT_COLORS = {TextureKind.ITEM: 6, TextureKind.BLOCK: 8}
+DEFAULT_EXTRACT_COLORS = {TextureKind.ITEM: 6, TextureKind.BLOCK: 8, TextureKind.ENTITY: 16}
 """Colors extracted from the reference when ``palette.max_colors`` is null."""
 
 _AUTO = "auto"
@@ -39,11 +41,14 @@ def _outline(spec: TextureSpec) -> str:
 def resolve_spec(spec: TextureSpec) -> TextureSpec:
     """Return ``spec`` with the defaults that depend on the texture kind made explicit.
 
-    ``post.tiling``: seamless for blocks, none for items. ``post.outline``: darken_base for items,
+    ``post.tiling``: seamless for blocks, none for items and entities. ``post.outline``:
+    darken_base for items,
     none for blocks (always none for mode='vanilla', which keeps the drawing).
     ``downscale.method``: edge_aware for items (mode without
     ``preserve_edges``), box for blocks. ``palette.max_colors`` with ``extract``: 6 for items, 8
-    for blocks. ``reference.path`` becomes absolute. Applying it twice changes nothing.
+    for blocks. ``reference.path`` becomes absolute. A new entity model (SPEC-021) gets its boxes
+    placed and is checked, so the saved spec replays the same atlas. Applying it twice changes
+    nothing.
 
     Args:
         spec: The spec as written.
@@ -52,13 +57,14 @@ def resolve_spec(spec: TextureSpec) -> TextureSpec:
         The resolved spec, the one that is executed, reported and saved.
 
     Raises:
-        SpecError: If ``downscale.method`` names no registered downscaler.
+        SpecError: If ``downscale.method`` names no registered downscaler, or a new model does
+            not fit or is not valid.
     """
-    is_item = spec.kind is TextureKind.ITEM
+    tiles = spec.kind is TextureKind.BLOCK
     post = spec.post
     post = post.model_copy(
         update={
-            "tiling": ("none" if is_item else "seamless") if post.tiling == _AUTO else post.tiling,
+            "tiling": ("seamless" if tiles else "none") if post.tiling == _AUTO else post.tiling,
             "outline": _outline(spec),
         }
     )
@@ -68,11 +74,18 @@ def resolve_spec(spec: TextureSpec) -> TextureSpec:
     reference = spec.reference
     if reference is not None:
         reference = reference.model_copy(update={"path": reference.path.absolute()})
+    compose = spec.compose
+    if compose is not None and compose.reference is not None:
+        guide = compose.reference.model_copy(update={"path": compose.reference.path.absolute()})
+        compose = compose.model_copy(update={"reference": guide})
+    if compose is not None and isinstance(compose.model, ModelSpec):
+        compose = compose.model_copy(update={"model": resolve_model(compose.model)})
     return spec.model_copy(
         update={
             "post": post,
             "palette": palette,
             "reference": reference,
+            "compose": compose,
             "downscale": _downscale(spec),
         }
     )

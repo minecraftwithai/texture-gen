@@ -58,6 +58,20 @@ def _kmeans(labs: _Floats, weights: _Floats, k: int) -> _Floats:
     return centers
 
 
+def kmeans_centers(labs: _Floats, weights: _Floats, k: int) -> _Floats:
+    """Deterministic weighted k-means of OKLab colors (farthest-point seeding).
+
+    Args:
+        labs: ``(n, 3)`` OKLab colors.
+        weights: ``(n,)`` weight of each color (e.g. its pixel count).
+        k: Wanted centers (empty clusters are dropped, so there may be fewer).
+
+    Returns:
+        ``(m, 3)`` centers, ``m <= k``.
+    """
+    return _kmeans(labs, weights, k)
+
+
 def _group_by_hue(labs: _Floats, weights: _Floats) -> list[list[int]]:
     """Split colors into ramps: one group of greys, chromatic colors split at hue gaps."""
     chroma = np.hypot(labs[:, 1], labs[:, 2])

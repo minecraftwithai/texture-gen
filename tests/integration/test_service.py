@@ -315,6 +315,74 @@ def test_vanilla_catalog(vanilla_service: TextureService) -> None:
     assert info.preview_path.is_file()
 
 
+# --------------------------------------------------------------------------- entities (SPEC-017)
+
+RUBY_MOB = {
+    "name": "ruby_mob",
+    "kind": "entity",
+    "mode": "vanilla",
+    "vanilla": {
+        "texture": "entity/test_mob/test_mob",
+        "recolor": [
+            {"source": "#57a83a", "to": "#b0283a"},
+            {"source": "#4aedd9", "to": "#1c2440", "area": [16, 16, 24, 16]},
+        ],
+    },
+}
+
+
+def test_entity_generate_keeps_size_and_reproduces(
+    vanilla_service: TextureService, tmp_path: Path
+) -> None:
+    first = vanilla_service.generate(TextureSpec.model_validate(RUBY_MOB))
+    folder = tmp_path / "out" / "ruby_mob"
+    assert first.texture_paths == (folder / "ruby_mob.png",)
+    assert first.preview_paths == (folder / "ruby_mob_preview.png",)
+    assert first.preview_paths[0].is_file()
+    assert _pixels(first.texture_paths[0]).shape == (32, 64, 4)
+    report = Report.model_validate_json((folder / "ruby_mob.report.json").read_text("utf-8"))
+    assert report.to_json() == first.report.to_json()
+    assert first.report.metrics.width == 64
+    assert first.report.metrics.height == 32
+    saved = TextureSpec.model_validate_json((folder / "ruby_mob.spec.json").read_text("utf-8"))
+    assert saved.vanilla is not None
+    assert saved.vanilla.version == "2.0"
+    again = vanilla_service.generate(saved)
+    assert again.texture_paths[0].read_bytes() == first.texture_paths[0].read_bytes()
+
+
+def test_entity_patch_bounds(vanilla_service: TextureService) -> None:
+    result = vanilla_service.generate(TextureSpec.model_validate(RUBY_MOB))
+    texture = result.texture_paths[0]
+    patched = vanilla_service.patch(texture, [PixelEdit(x=63, y=31, color=Color("#ff00ff"))])
+    assert patched.report.metrics.width == 64
+    with Image.open(texture) as png:
+        assert png.convert("RGBA").getpixel((63, 31)) == (255, 0, 255, 255)
+    with pytest.raises(SpecError, match=r"64x32"):
+        vanilla_service.patch(texture, [PixelEdit(x=64, y=0, color=Color("#ff00ff"))])
+    with pytest.raises(SpecError, match=r"64x32"):
+        vanilla_service.patch(texture, [PixelEdit(x=0, y=32, color=Color("#ff00ff"))])
+
+
+def test_entity_validate_and_convert(vanilla_service: TextureService, sword_ref: Path) -> None:
+    result = vanilla_service.generate(TextureSpec.model_validate(RUBY_MOB))
+    report = vanilla_service.validate(result.texture_paths[0], TextureKind.ENTITY)
+    assert report.metrics.width == 64
+    assert "ORPHANS" not in {issue.code for issue in report.issues}
+    with pytest.raises(SpecError, match=r"mode='vanilla'"):
+        vanilla_service.convert(sword_ref, TextureKind.ENTITY, "mob")
+
+
+def test_entity_catalog(vanilla_service: TextureService) -> None:
+    listing = vanilla_service.vanilla_textures(kind="entity")
+    assert listing.textures == ("entity/test_mob/test_mob",)
+    info = vanilla_service.vanilla_texture("entity/test_mob/test_mob")
+    assert info.size == 64
+    assert info.preview_path.is_file()
+    with Image.open(info.preview_path) as png:
+        assert png.size[0] >= 64 * 8
+
+
 def test_download_goes_through_the_library(tmp_path: Path) -> None:
     from helpers.vanilla import install, version_json  # noqa: PLC0415
     from texture_gen.infra.vanilla import VanillaLibrary  # noqa: PLC0415
@@ -327,3 +395,108 @@ def test_download_goes_through_the_library(tmp_path: Path) -> None:
     assert result.version == "1.0"
     assert result.path.is_file()
     assert url.startswith("https://piston-data.mojang.com/")
+
+
+def test_compose_block_pins_the_version_and_reproduces(vanilla_service: TextureService) -> None:
+    """SPEC-018 CA7/CA8: compose with a vanilla pattern, pinned version, byte-for-byte replay."""
+    from helpers.compose import STONE_BLOCK, compose_spec  # noqa: PLC0415
+
+    first = vanilla_service.generate(compose_spec(STONE_BLOCK))
+    assert first.report.spec is not None
+    assert first.report.spec.compose is not None
+    assert first.report.spec.compose.version == "2.0"
+    assert first.report.passed
+    saved = first.texture_paths[0].with_name("ruby_bricks.spec.json")
+    replay = vanilla_service.generate(TextureSpec.model_validate_json(saved.read_text("utf-8")))
+    assert replay.texture_paths[0].read_bytes() == first.texture_paths[0].read_bytes()
+
+
+def test_compose_item_without_vanilla_patterns_needs_no_game(service: TextureService) -> None:
+    from helpers.compose import GEM_ITEM, compose_spec  # noqa: PLC0415
+
+    result = service.generate(compose_spec(GEM_ITEM))
+    assert result.report.passed
+    assert result.report.spec is not None
+    assert result.report.spec.compose is not None
+    assert result.report.spec.compose.version is None
+    assert _pixels(result.texture_paths[0]).shape == (16, 16, 4)
+
+
+def test_analyze_reference_writes_a_preview(service: TextureService, tmp_path: Path) -> None:
+    """SPEC-019 CA2."""
+    from helpers.reference import save_reference  # noqa: PLC0415
+
+    path = save_reference(tmp_path / "refs")
+    analysis = service.analyze_reference(path, colors=3, kind=TextureKind.BLOCK)
+    assert [c.index for c in analysis.colors] == [0, 1, 2]
+    assert analysis.colors[0].share > analysis.colors[1].share
+    assert analysis.preview_path.is_file()
+    item = service.analyze_reference(path, colors=3)
+    assert len(item.colors) == 2  # the blue background is removed for items
+
+
+def test_guided_compose_reproduces(service: TextureService, tmp_path: Path) -> None:
+    """SPEC-019 CA7 through the service (the saved spec replays byte for byte)."""
+    from helpers.reference import guided_item, save_reference  # noqa: PLC0415
+
+    path = save_reference(tmp_path / "refs")
+    first = service.generate(TextureSpec.model_validate(guided_item(path)))
+    assert first.report.metrics.reference_distance is not None
+    saved = first.texture_paths[0].with_name("disc_gem.spec.json")
+    replay = service.generate(TextureSpec.model_validate_json(saved.read_text("utf-8")))
+    assert replay.texture_paths[0].read_bytes() == first.texture_paths[0].read_bytes()
+
+
+def test_models_list_the_face_rectangles(service: TextureService) -> None:
+    """SPEC-020 CA8."""
+    models = {info.name: info for info in service.models()}
+    assert sorted(models) == ["creeper", "iron_golem", "zombie"]
+    creeper = models["creeper"]
+    assert (creeper.width, creeper.height, creeper.texture) == (64, 32, "entity/creeper/creeper")
+    head = next(part for part in creeper.parts if part.name == "head")
+    assert head.cubes[0].faces["front"] == (8, 8, 8, 8)
+    assert head.cubes[0].sides == (0, 8, 32, 8)
+
+
+def test_entity_compose_writes_the_emissive_layer(service: TextureService) -> None:
+    """SPEC-020 CA6 through the service."""
+    from helpers.entity import frost_creeper, single_part  # noqa: PLC0415
+
+    result = service.generate(TextureSpec.model_validate(frost_creeper()))
+    names = [path.name for path in result.texture_paths]
+    assert names == ["frost_creeper.png", "frost_creeper_emissive.png"]
+    assert _pixels(result.texture_paths[0]).shape == (32, 64, 4)
+    glow = _pixels(result.texture_paths[1])
+    assert int((glow[..., 3] > 0).sum()) == 4
+    plain = service.generate(TextureSpec.model_validate(single_part("head") | {"name": "plain"}))
+    assert [path.name for path in plain.texture_paths] == ["plain.png"]
+
+
+def test_new_model_round_trip(service: TextureService) -> None:
+    """SPEC-021 CA3 and CA5: a crab (a shape the game has not) with a Blockbench project."""
+    import base64  # noqa: PLC0415
+
+    from helpers.custom_model import crab  # noqa: PLC0415
+
+    result = service.generate(TextureSpec.model_validate(crab()))
+    assert result.report.metrics.uv_coverage == 1.0
+    assert _pixels(result.texture_paths[0]).shape == (32, 64, 4)
+    assert result.model_path is not None
+    assert result.model_path.name == "ruby_crab.bbmodel"
+    project = json.loads(result.model_path.read_text(encoding="utf-8"))
+    source = project["textures"][0]["source"].removeprefix("data:image/png;base64,")
+    assert base64.b64decode(source) == result.texture_paths[0].read_bytes()
+    saved = json.loads((result.model_path.parent / "ruby_crab.spec.json").read_text())
+    cubes = [c for part in saved["compose"]["model"]["parts"] for c in part["cubes"]]
+    assert all(cube["uv"] is not None for cube in cubes)
+    replay = service.generate(TextureSpec.model_validate(saved))
+    assert replay.texture_paths[0].read_bytes() == result.texture_paths[0].read_bytes()
+
+
+def test_vanilla_model_also_gets_a_bbmodel(service: TextureService) -> None:
+    """SPEC-021 CA5."""
+    from helpers.entity import frost_creeper  # noqa: PLC0415
+
+    result = service.generate(TextureSpec.model_validate(frost_creeper()))
+    assert result.model_path is not None
+    assert result.model_path.is_file()

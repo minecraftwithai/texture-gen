@@ -21,6 +21,7 @@ from pydantic import Field
 from texture_gen.adapters.mcp.paths import PathPolicy
 from texture_gen.application import TextureService
 from texture_gen.domain.patch import PixelEdit
+from texture_gen.domain.reference import ReferenceAnalysis
 from texture_gen.domain.report import TextureResult
 from texture_gen.domain.spec import TextureSpec
 from texture_gen.domain.types import TextureKind
@@ -33,28 +34,67 @@ INSTRUCTIONS = """\
 Makes Minecraft (Java) textures that look like part of the game: you write a TextureSpec, the
 tool draws it and returns a preview sheet you can see.
 
-Default for mod content: start from the closest VANILLA texture of the user's game and recolor it
-(mode='vanilla'). The drawing stays exactly the vanilla one, only the colors change:
-- ore: texture 'block/<x>_ore' (e.g. block/diamond_ore) with base 'block/stone' (or
-  'block/deepslate_<x>_ore' with base 'block/deepslate'), recolor [{"to": "<ore color>"}];
-- tool or weapon: 'item/diamond_<tool>' with recolor [{"source": "<blade color>", "to": ...}]
-  (take the source color from get_vanilla_texture, so the handle keeps its color);
-- gem or ingot: 'item/diamond', 'item/emerald', 'item/iron_ingot', ...
-Find names with list_vanilla_textures and look at one with get_vanilla_texture. If the game is not
-found, ask the user before calling download_minecraft (official client from Mojang, ~40 MB).
+Two ways, pick by what the user wants:
 
-If the request is vague, follow the images the user sent and the vanilla style. Make a texture
-from scratch (mode='describe' generators, or mode='reference' from a picture with convert_image)
-only when the user asks for it.
+1. Something NEW (a block, item or mob that does not exist, often from images the user sent):
+   mode='compose'. You place shapes; the tool fills them with materials in the vanilla style.
+   - materials: {"stone": {"color": "#7a7a7a", "pattern": "vanilla:block/cobblestone"},
+     "ruby": {"color": "#b3283a", "shades": 4}}. A 'vanilla:<texture>' pattern borrows the light
+     and dark drawing of a game texture (cracks: block/cobblestone, grain: block/oak_planks, metal:
+     block/iron_block, crystal: block/amethyst_block); 'noise' gives soft variation; 'flat' none.
+   - layers, painted in order: {"shape": {...}, "material": "ruby", "shading": "dome"}. Shapes in
+     texture pixels: fill, rect {x, y, width, height}, ellipse {cx, cy, rx, ry} (8, 8 = middle of
+     16 px), polygon {points}, line {points, width} (through pixel centers), pixels {points}.
+     shading 'bevel' or 'dome' lights the top left; mirror 'x' for symmetric items; erase: true
+     cuts holes.
+   - block: start with a 'fill' layer (it tiles); item: draw the silhouette (outline is added).
+   Example block: {"name": "ruby_bricks", "kind": "block", "mode": "compose", "compose":
+   {"materials": {...}, "layers": [{"material": "stone"}, {"shape": {"type": "rect", "x": 4,
+   "y": 4, "width": 8, "height": 8}, "material": "ruby", "shading": "bevel"}]}}.
+   Example item: an ellipse of 'ruby' with shading 'dome' plus a few light 'pixels' for the shine.
+   Set post.remove_orphans to false to keep single-pixel details (eyes, sparkles).
+   From the user's image: call analyze_reference first; it numbers the image's color groups
+   (ref:0 = largest) and shows them. Then set compose.reference {"path": ..., "colors": N} and
+   use "color": "ref:N" for materials (the image's colors in a vanilla-style ramp) and
+   {"type": "region", "colors": [N, ...]} shapes (the image's parts, fitted to the canvas or to
+   an optional box x/y/width/height). The preview adds REFERENCE | RESULT and the report
+   'reference_distance'; mix regions with your own shapes for details the image is too blurry
+   for.
+   A NEW MOB: kind='entity' with compose.model = a vanilla model ('iron_golem', 'zombie',
+   'creeper'; list_models gives each part's face rectangles). Layers take "part" (e.g. "head"),
+   "face" (front, back, left, right, top, bottom, 'sides' strip, or 'all') and optional "cube";
+   shape coordinates are then local to the face. Paint a 'fill' per part first (no holes), then
+   details per face (eyes on head/front, with "material" emissive: true to make them glow in
+   '<name>_emissive.png'). Regions of a reference fit inside a face, so the user's image can be
+   painted on the front of a part. The preview shows the mob in 3D: FRONT | RIGHT | BACK | 3/4.
+   A mob with a NEW shape: compose.model = {"parts": [...]} instead of a name. Each part has a
+   name, a pivot and boxes {"origin": [x, y, z], "size": [w, h, d]} in pixels (y up, feet at
+   y=0, the mob looks to -z, +x is its right; a zombie is 32 tall, its head 8x8x8). Leave "uv"
+   out: the boxes are placed on the atlas for you. Every entity also gets '<name>.bbmodel'
+   (model_path), which opens in Blockbench with the texture on it.
 
-Flow: pick the vanilla base -> generate_texture -> look at the preview (the last row compares
-VANILLA and NEW) and read the report -> adjust the spec (same spec = same texture) or
-patch_texture single pixels; at most ~3 rounds before showing the user. The PNGs are in the work
-dir (texture_paths); copy them into assets/<modid>/textures/.
+2. A VARIANT of something that exists: mode='vanilla' recolors a texture of the user's game; the
+   drawing stays exactly the vanilla one:
+   - ore: texture 'block/<x>_ore' (e.g. block/diamond_ore) with base 'block/stone' (or
+     'block/deepslate_<x>_ore' with base 'block/deepslate'), recolor [{"to": "<ore color>"}];
+   - tool or weapon: 'item/diamond_<tool>' with recolor [{"source": "<blade color>", "to": ...}]
+     (take the source color from get_vanilla_texture, so the handle keeps its color);
+   - gem or ingot: 'item/diamond', 'item/emerald', 'item/iron_ingot', ...
+   - mob variant: kind='entity' with texture 'entity/<mob>/<mob>' (e.g. entity/zombie/zombie);
+     one recolor rule per part, with "area": [x, y, width, height] read on the preview's 8 px
+     grid to limit a rule to one region. Its spawn egg is an item: 'item/<mob>_spawn_egg'.
 
-Style when drawing from scratch: 16x16, light from the top left, 3 to 5 shades per material with
-a hue shift, item outline darker than the base color (never pure black), no orphan pixels,
-readable silhouette, blocks that tile.
+Find vanilla names with list_vanilla_textures and look at one with get_vanilla_texture (use them as
+style references for compose too). If the game is not found, ask the user before calling
+download_minecraft (official client from Mojang, ~40 MB).
+
+Flow: generate_texture -> look at the preview and read the report -> adjust the spec (same spec =
+same texture) or patch_texture single pixels; at most ~3 rounds before showing the user. The PNGs
+are in the work dir (texture_paths); copy them into assets/<modid>/textures/.
+
+Style: 16x16, light from the top left, 3 to 5 shades per material with a hue shift, item outline
+darker than the base color (never pure black), no orphan pixels, readable silhouette, blocks that
+tile.
 """
 
 type Size = Literal[16, 32, 64]
@@ -74,16 +114,16 @@ def _tool_errors() -> Iterator[None]:
 def _summary(result: TextureResult) -> str:
     report = json.loads(result.report.to_json())
     metrics = {key: value for key, value in report["metrics"].items() if value is not None}
-    return json.dumps(
-        {
-            "passed": result.report.passed,
-            "metrics": metrics,
-            "issues": report["issues"],
-            "texture_paths": [str(path) for path in result.texture_paths],
-            "preview_path": str(result.preview_paths[0]),
-        },
-        ensure_ascii=False,
-    )
+    summary: dict[str, Any] = {
+        "passed": result.report.passed,
+        "metrics": metrics,
+        "issues": report["issues"],
+        "texture_paths": [str(path) for path in result.texture_paths],
+        "preview_path": str(result.preview_paths[0]),
+    }
+    if result.model_path is not None:
+        summary["model_path"] = str(result.model_path)
+    return json.dumps(summary, ensure_ascii=False)
 
 
 def _with_preview(result: TextureResult) -> CallToolResult:
@@ -109,10 +149,26 @@ def _vanilla_result(info: VanillaTextureInfo) -> CallToolResult:
 
 
 def _checked_spec(spec: TextureSpec, policy: PathPolicy) -> TextureSpec:
-    if spec.reference is None:
-        return spec
-    path = policy.check(spec.reference.path)
-    return spec.model_copy(update={"reference": spec.reference.model_copy(update={"path": path})})
+    if spec.reference is not None:
+        path = policy.check(spec.reference.path)
+        reference = spec.reference.model_copy(update={"path": path})
+        spec = spec.model_copy(update={"reference": reference})
+    compose = spec.compose
+    if compose is not None and compose.reference is not None:
+        guide = compose.reference.model_copy(update={"path": policy.check(compose.reference.path)})
+        spec = spec.model_copy(update={"compose": compose.model_copy(update={"reference": guide})})
+    return spec
+
+
+def _analysis_result(analysis: ReferenceAnalysis) -> CallToolResult:
+    summary = analysis.model_dump(mode="json", exclude={"preview_path"})
+    image = base64.b64encode(analysis.preview_path.read_bytes()).decode("ascii")
+    return CallToolResult(
+        content=[
+            TextContent(type="text", text=json.dumps(summary, ensure_ascii=False)),
+            ImageContent(type="image", data=image, mime_type="image/png"),
+        ]
+    )
 
 
 def build_server(
@@ -155,7 +211,10 @@ def build_server(
     @server.tool(structured_output=False)
     def convert_image(
         image_path: Annotated[str, Field(description="Reference image (PNG, JPG or WebP).")],
-        kind: Annotated[TextureKind, Field(description="'item' or 'block'.")],
+        kind: Annotated[
+            TextureKind,
+            Field(description="'item' or 'block' (entities: use mode='vanilla' instead)."),
+        ],
         name: Annotated[str, Field(description="Texture name in snake_case, e.g. 'ember_sword'.")],
         size: Annotated[Size, Field(description="Texture size in pixels.")] = 16,
         max_colors: Annotated[
@@ -166,6 +225,41 @@ def build_server(
         with _tool_errors():
             image = policy.check(Path(image_path))
             return _with_preview(service.convert(image, kind, name, size, max_colors))
+
+    @server.tool(structured_output=False)
+    def list_models() -> CallToolResult:
+        """Entity models to paint a new mob texture on (mode='compose', kind='entity').
+
+        For each model: the vanilla texture it replaces, the atlas size and, per part and box,
+        the rectangle [u, v, width, height] of every face. A layer with "part" (and "face")
+        draws in that face's own coordinates, so the sizes here are the canvas of each face.
+        """
+        with _tool_errors():
+            models = [info.model_dump(mode="json") for info in service.models()]
+            return CallToolResult(
+                content=[TextContent(type="text", text=json.dumps(models, ensure_ascii=False))]
+            )
+
+    @server.tool(structured_output=False)
+    def analyze_reference(
+        image_path: Annotated[str, Field(description="Reference image (PNG, JPG or WebP).")],
+        colors: Annotated[
+            int, Field(ge=2, le=16, description="Color groups to split the image into.")
+        ] = 6,
+        kind: Annotated[
+            TextureKind,
+            Field(description="'item'/'entity': cut out the subject; 'block': the whole image."),
+        ] = TextureKind.ITEM,
+    ) -> CallToolResult:
+        """Split a reference image into numbered color groups, to follow it in a compose spec.
+
+        Returns the groups (ref:0 is the largest) and a sheet with the image, the group map and
+        the swatches. Use 'ref:N' as a material color and {"type": "region", "colors": [N]} as a
+        shape, with compose.reference set to the same image and colors.
+        """
+        with _tool_errors():
+            image = policy.check(Path(image_path))
+            return _analysis_result(service.analyze_reference(image, colors, kind))
 
     @server.tool(structured_output=False)
     def patch_texture(
@@ -179,7 +273,7 @@ def build_server(
     @server.tool()
     def validate_texture(
         texture_path: Annotated[str, Field(description="The PNG to check.")],
-        kind: Annotated[TextureKind, Field(description="'item' or 'block'.")],
+        kind: Annotated[TextureKind, Field(description="'item', 'block' or 'entity'.")],
     ) -> dict[str, Any]:
         """Measure a texture PNG and list its issues (nothing is written)."""
         with _tool_errors():
@@ -193,7 +287,8 @@ def build_server(
             str, Field(description="Part of the name, e.g. 'ore' or 'sword'. Empty: all.")
         ] = "",
         kind: Annotated[
-            Literal["block", "item"] | None, Field(description="Only blocks or only items.")
+            Literal["block", "item", "entity"] | None,
+            Field(description="Only blocks, items or entities (mob textures)."),
         ] = None,
         version: Annotated[
             str | None, Field(description="Minecraft version; null: newest installed release.")

@@ -2,6 +2,7 @@
 
 import numpy as np
 
+from texture_gen.core.model.uv import unpainted_faces, uv_mask
 from texture_gen.core.postprocess.outline import silhouette_edge
 from texture_gen.core.validation import thresholds as t
 from texture_gen.core.validation.context import ValidationContext
@@ -9,8 +10,13 @@ from texture_gen.core.validation.rules import register_rule
 from texture_gen.domain.report import Issue, Metrics
 from texture_gen.domain.types import RGBAImage, Severity, TextureKind
 
-BOTH = frozenset(TextureKind)
+BOTH = frozenset({TextureKind.ITEM, TextureKind.BLOCK})
+"""Items and blocks. Not every kind: an entity atlas only gets the rules that name it."""
+ALL_KINDS = frozenset(TextureKind)
 ITEM = frozenset({TextureKind.ITEM})
+ENTITY = frozenset({TextureKind.ENTITY})
+_LISTED_FACES = 8
+"""UNPAINTED_FACE names at most this many faces."""
 BLOCK = frozenset({TextureKind.BLOCK})
 
 
@@ -18,17 +24,28 @@ def _issue(severity: Severity, code: str, message: str, hint: str) -> list[Issue
     return [Issue(severity=severity, code=code, message=message, hint=hint)]
 
 
-@register_rule("TOO_MANY_COLORS", BOTH)
+@register_rule("TOO_MANY_COLORS", ALL_KINDS)
 def too_many_colors(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> list[Issue]:
-    """More distinct colors than ``post.max_colors``."""
+    """More colors than ``post.max_colors`` (error), or an entity past its limit (warning)."""
     count = metrics.color_count
-    if ctx.max_colors is None or count is None or count <= ctx.max_colors:
+    if count is None:
+        return []
+    if ctx.max_colors is not None:
+        if count <= ctx.max_colors:
+            return []
+        return _issue(
+            Severity.ERROR,
+            "TOO_MANY_COLORS",
+            f"{count} colors, more than max_colors={ctx.max_colors}",
+            "Reduce palette.max_colors or enable post.clamp",
+        )
+    if ctx.kind is not TextureKind.ENTITY or count <= t.ENTITY_MAX_COLORS:
         return []
     return _issue(
-        Severity.ERROR,
+        Severity.WARNING,
         "TOO_MANY_COLORS",
-        f"{count} colors, more than max_colors={ctx.max_colors}",
-        "Reduce palette.max_colors or enable post.clamp",
+        f"{count} colors, more than the {t.ENTITY_MAX_COLORS} expected in a mob texture",
+        "Check the recolor rules: a 'source' that is too broad, or overlapping 'area's",
     )
 
 
@@ -46,7 +63,7 @@ def orphans(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> list[Is
     )
 
 
-@register_rule("LOW_CONTRAST", BOTH)
+@register_rule("LOW_CONTRAST", ALL_KINDS)
 def low_contrast(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> list[Issue]:
     """Lightness range too small to read the shading."""
     value = metrics.contrast
@@ -57,6 +74,20 @@ def low_contrast(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> li
         "LOW_CONTRAST",
         f"lightness range {value:.3f} (OKLab L) is below {t.CONTRAST_MIN}",
         "Increase ramp contrast or steps",
+    )
+
+
+@register_rule("OFF_REFERENCE_COLORS", ALL_KINDS)
+def off_reference_colors(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> list[Issue]:
+    """Colors far from the reference image that guides the texture (SPEC-019)."""
+    value = metrics.reference_distance
+    if value is None or value <= t.MAX_REFERENCE_DISTANCE:
+        return []
+    return _issue(
+        Severity.WARNING,
+        "OFF_REFERENCE_COLORS",
+        f"colors are {value:.3f} (OKLab) away from the reference, above {t.MAX_REFERENCE_DISTANCE}",
+        "Use 'ref:N' colors from analyze_reference for the main materials",
     )
 
 
@@ -144,4 +175,37 @@ def pure_black_outline(img: RGBAImage, metrics: Metrics, ctx: ValidationContext)
         "PURE_BLACK_OUTLINE",
         f"{black} outline pixels are pure black #000000",
         "Use outline='darken_base'",
+    )
+
+
+@register_rule("UNPAINTED_FACE", ENTITY)
+def unpainted_face(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> list[Issue]:
+    """Faces of solid parts with transparent pixels: holes in the mob (SPEC-020)."""
+    if ctx.model is None:
+        return []
+    faces = unpainted_faces(ctx.model, img[..., 3] > 0)
+    if not faces:
+        return []
+    listed = ", ".join(faces[:_LISTED_FACES]) + (" ..." if len(faces) > _LISTED_FACES else "")
+    return _issue(
+        Severity.WARNING,
+        "UNPAINTED_FACE",
+        f"{len(faces)} face(s) have transparent pixels: {listed}",
+        "Add a layer with that part (and face), e.g. a 'fill' as the first layer of the part",
+    )
+
+
+@register_rule("PAINT_OUTSIDE_UV", ENTITY)
+def paint_outside_uv(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> list[Issue]:
+    """Painted pixels no face of the model shows (SPEC-020)."""
+    if ctx.model is None:
+        return []
+    count = int(((img[..., 3] > 0) & ~uv_mask(ctx.model)).sum())
+    if count == 0:
+        return []
+    return _issue(
+        Severity.INFO,
+        "PAINT_OUTSIDE_UV",
+        f"{count} painted pixels are outside every face of the model (never seen in the game)",
+        "Use 'part' and 'face' on the layers instead of atlas coordinates",
     )

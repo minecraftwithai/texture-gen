@@ -12,11 +12,30 @@ from pydantic import Field, ValidationInfo, field_validator, model_validator
 
 from texture_gen.domain.base import DomainModel
 from texture_gen.domain.color import SNAKE_CASE, Color, PaletteSpec
+from texture_gen.domain.compose import ComposeSpec
 from texture_gen.domain.types import Face, LightDirection, Mode, TextureKind
-from texture_gen.domain.vanilla import VanillaSpec
+from texture_gen.domain.vanilla import ENTITY_PREFIX, VanillaSpec
 
 MODID_PATTERN = r"^[a-z0-9_.-]+$"
 _FACE_COVERAGE = frozenset({Face.TOP, Face.SIDE})
+
+
+def _check_entity_prefix(field: str, texture: str, kind: TextureKind) -> None:
+    """Entity textures (``entity/...``) go with ``kind='entity'`` and only with it (SPEC-017).
+
+    Raises:
+        ValueError: The prefix and the kind do not match, with what to use instead.
+    """
+    is_entity = texture.startswith(ENTITY_PREFIX)
+    if is_entity and kind is not TextureKind.ENTITY:
+        msg = f"'{field}' {texture!r} is an entity texture: set kind='entity'"
+        raise ValueError(msg)
+    if not is_entity and kind is TextureKind.ENTITY:
+        msg = (
+            f"kind='entity' needs an 'entity/...' texture in '{field}', e.g. "
+            f"'entity/zombie/zombie' (got {texture!r})"
+        )
+        raise ValueError(msg)
 
 
 class ReferenceSpec(DomainModel):
@@ -167,8 +186,8 @@ class ExportSpec(DomainModel):
 class TextureSpec(DomainModel):
     """Specification of one Minecraft texture: what to make and how.
 
-    Rules: mode='reference' needs 'reference'; mode='vanilla' needs 'vanilla'. mode='describe'
-    needs 'faces' for blocks and 'shape' for items.
+    Rules: mode='reference' needs 'reference'; mode='vanilla' needs 'vanilla'; mode='compose'
+    needs 'compose'. mode='describe' needs 'faces' for blocks and 'shape' for items.
     """
 
     name: str = Field(
@@ -176,9 +195,18 @@ class TextureSpec(DomainModel):
         min_length=1,
         description="Texture/asset name in snake_case, e.g. 'cyan_ore'.",
     )
-    kind: TextureKind = Field(description="'item' or 'block'.")
+    kind: TextureKind = Field(
+        description=(
+            "'item', 'block' or 'entity' (a mob texture atlas: mode='vanilla' to recolor one, "
+            "mode='compose' with compose.model to paint a new one)."
+        )
+    )
     size: Literal[16, 32, 64] = Field(
-        default=16, description="Texture size in pixels (square). 16 is the vanilla size."
+        default=16,
+        description=(
+            "Texture size in pixels (square). 16 is the vanilla size. Ignored for kind='entity', "
+            "which keeps the size of the vanilla texture or model (e.g. 64x32)."
+        ),
     )
     seed: int = Field(
         default=0,
@@ -187,8 +215,9 @@ class TextureSpec(DomainModel):
     )
     mode: Mode = Field(
         description=(
-            "'describe': procedural generation; 'reference': convert an image; 'vanilla': "
-            "recolor a texture of the installed Minecraft (best for mod content)."
+            "'compose': draw something new from layers of shapes and materials (best for new "
+            "blocks and items); 'vanilla': recolor a texture of the installed Minecraft (best for "
+            "variants); 'describe': procedural generation; 'reference': convert an image."
         )
     )
     reference: ReferenceSpec | None = Field(
@@ -202,6 +231,11 @@ class TextureSpec(DomainModel):
         description=(
             "Vanilla texture to recolor. Required when mode='vanilla', not allowed otherwise."
         ),
+    )
+    compose: ComposeSpec | None = Field(
+        default=None,
+        validate_default=True,
+        description="Layers and materials. Required when mode='compose', not allowed otherwise.",
     )
     downscale: DownscaleSpec = Field(
         default_factory=DownscaleSpec, description="Downscaling of the reference image."
@@ -225,6 +259,18 @@ class TextureSpec(DomainModel):
     export: ExportSpec | None = Field(
         default=None, description="Export to a mod's assets. Null: only write to the work dir."
     )
+
+    @field_validator("mode")
+    @classmethod
+    def _entity_modes(cls, value: Mode, info: ValidationInfo) -> Mode:
+        entity_modes = (Mode.VANILLA, Mode.COMPOSE)
+        if info.data.get("kind") is TextureKind.ENTITY and value not in entity_modes:
+            msg = (
+                "entities use mode='vanilla' (recolor e.g. 'entity/zombie/zombie') or "
+                "mode='compose' with compose.model (paint a new texture on a model, SPEC-020)"
+            )
+            raise ValueError(msg)
+        return value
 
     @field_validator("reference")
     @classmethod
@@ -257,6 +303,39 @@ class TextureSpec(DomainModel):
             raise ValueError(msg)
         if mode is not Mode.VANILLA and value is not None:
             msg = "'vanilla' is only used with mode='vanilla'; remove it or change the mode"
+            raise ValueError(msg)
+        kind = info.data.get("kind")
+        if value is not None and kind is not None:
+            _check_entity_prefix("texture", value.texture, kind)
+            if value.base is not None:
+                _check_entity_prefix("base", value.base, kind)
+        return value
+
+    @field_validator("compose")
+    @classmethod
+    def _compose_matches_mode(
+        cls, value: ComposeSpec | None, info: ValidationInfo
+    ) -> ComposeSpec | None:
+        mode = info.data.get("mode")
+        if mode is Mode.COMPOSE and value is None:
+            msg = (
+                "mode='compose' requires 'compose', e.g. {'materials': {'stone': {'color': "
+                "'#7a7a7a', 'pattern': 'vanilla:block/cobblestone'}}, 'layers': "
+                "[{'material': 'stone'}]}"
+            )
+            raise ValueError(msg)
+        if mode is not Mode.COMPOSE and value is not None:
+            msg = "'compose' is only used with mode='compose'; remove it or change the mode"
+            raise ValueError(msg)
+        is_entity = info.data.get("kind") is TextureKind.ENTITY
+        if value is not None and is_entity and value.model is None:
+            msg = (
+                "kind='entity' with mode='compose' needs compose.model, the model to paint: "
+                "'iron_golem', 'zombie' or 'creeper' (see list_models)"
+            )
+            raise ValueError(msg)
+        if value is not None and not is_entity and value.model is not None:
+            msg = "compose.model is only used with kind='entity'; remove it or change the kind"
             raise ValueError(msg)
         return value
 

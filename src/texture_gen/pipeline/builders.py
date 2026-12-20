@@ -5,6 +5,8 @@ from texture_gen.domain.types import Mode, TextureKind
 from texture_gen.pipeline.pipeline import Pipeline
 from texture_gen.pipeline.stage import Stage
 from texture_gen.pipeline.stages import (
+    AnalyzeReference,
+    Compose,
     Downscale,
     Generate,
     ImageLoader,
@@ -29,6 +31,8 @@ def _review() -> tuple[Stage, ...]:
 def _palette(spec: TextureSpec, load_image: ImageLoader) -> tuple[Stage, ...]:
     if spec.mode is Mode.REFERENCE:
         return LoadReference(load_image), Preprocess(), ResolvePalette()
+    if spec.compose is not None and spec.compose.reference is not None:
+        return LoadReference(load_image), Preprocess(), AnalyzeReference(), ResolvePalette()
     return (ResolvePalette(),)
 
 
@@ -42,6 +46,10 @@ def build_pipeline(
     - describe+block: palette → generate (per face) → post (orphans, clamp) → validate → preview
     - describe+item: palette → rasterize shape → post → validate → preview
     - vanilla (item or block): load vanilla → recolor → validate → preview (no palette, no post)
+    - compose (item or block): [load reference → preprocess → analyze, with compose.reference]
+      → palette (material ramps) → compose → post (no extra light) → validate → preview
+    - compose+entity: the same on the model's atlas (SPEC-020), post only clamps; the preview
+      adds the model in 3D
 
     Args:
         spec: The resolved spec (see :func:`resolve_spec`).
@@ -53,6 +61,14 @@ def build_pipeline(
     """
     if spec.mode is Mode.VANILLA:
         return Pipeline((LoadVanilla(load_vanilla), Recolor(), *_review()))
+    if spec.mode is Mode.COMPOSE:
+        post = (
+            PostProcess(clamp_only=True)
+            if spec.kind is TextureKind.ENTITY
+            else PostProcess(light=False, seamless=True)
+        )
+        made = (Compose(load_vanilla), post)
+        return Pipeline((*_palette(spec, load_image), *made, *_review()))
     make: tuple[Stage, ...]
     match spec.mode, spec.kind:
         case Mode.REFERENCE, TextureKind.ITEM:

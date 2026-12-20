@@ -52,9 +52,11 @@ def test_lists_textures(dirs: tuple[Path, Path]) -> None:
         "block/diamond_ore",
         "block/sea_lantern",
         "block/stone",
+        "entity/test_mob/test_mob",
         "item/diamond_sword",
     ]
     assert library.list_textures(contains="diamond", kind="block") == ["block/diamond_ore"]
+    assert library.list_textures(kind="entity") == ["entity/test_mob/test_mob"]
 
 
 def test_missing_texture_suggests_names(dirs: tuple[Path, Path]) -> None:

@@ -10,13 +10,12 @@ from texture_gen.core.color.extract import ACHROMATIC_CHROMA, HUE_GAP
 from texture_gen.core.color.oklab import color_to_oklab, oklab_to_srgb, srgb_to_oklab
 from texture_gen.domain.color import Color
 from texture_gen.domain.types import RGBAImage
-from texture_gen.domain.vanilla import ColorCount, RecolorSpec
+from texture_gen.domain.vanilla import Area, ColorCount, RecolorSpec
 from texture_gen.errors import SpecError
 
 type Mask = NDArray[np.bool_]
 type Floats = NDArray[np.float64]
 
-_OPAQUE_MIN = 128
 _CHANNEL_MAX = 255.0
 _TWO_PI = 2.0 * math.pi
 
@@ -35,21 +34,45 @@ def _hue_distance(a: Floats | float, b: float) -> Floats:
 
 
 def candidate_mask(img: RGBAImage, base: RGBAImage | None = None) -> Mask:
-    """Pixels a recolor may touch: opaque ones, and with ``base`` only those that differ from it.
+    """Pixels a recolor may touch: visible ones, and with ``base`` only those that differ from it.
+
+    Visible means alpha > 0, so semi-transparent parts (a slime's outer layer) change too.
 
     Raises:
         SpecError: If ``base`` has another size.
     """
-    opaque = img[..., 3] >= _OPAQUE_MIN
+    visible = img[..., 3] > 0
     if base is None:
-        return opaque
+        return visible
     if base.shape != img.shape:
         msg = (
             f"the vanilla 'base' is {base.shape[1]}x{base.shape[0]} but the texture is "
             f"{img.shape[1]}x{img.shape[0]}: pick a base of the same size (e.g. 'block/stone')"
         )
         raise SpecError(msg)
-    return opaque & np.any(img != base, axis=-1)
+    return visible & np.any(img != base, axis=-1)
+
+
+def area_mask(shape: tuple[int, ...], area: Area | None) -> Mask:
+    """Pixels inside ``area`` (``x, y, width, height``); every pixel when it is ``None``.
+
+    Raises:
+        SpecError: If the rectangle goes past the texture (the message gives its size).
+    """
+    height, width = shape[:2]
+    mask = np.zeros((height, width), dtype=bool)
+    if area is None:
+        mask[...] = True
+        return mask
+    x, y, w, h = area
+    if x + w > width or y + h > height:
+        msg = (
+            f"recolor area [x={x}, y={y}, width={w}, height={h}] goes past the {width}x{height} "
+            f"texture: x + width must be at most {width} and y + height at most {height}"
+        )
+        raise SpecError(msg)
+    mask[y : y + h, x : x + w] = True
+    return mask
 
 
 def _dominant_hue(chroma: Floats, hue: Floats, pool: Mask) -> float | None:
@@ -127,6 +150,7 @@ def recolor(
     """Apply recolor rules in order; a pixel changed by one rule is not touched again.
 
     Each rule moves its selection as a group (see :func:`transfer`), using the original colors.
+    A rule with ``area`` only looks inside that rectangle.
 
     Args:
         img: The vanilla texture, RGBA.
@@ -137,17 +161,20 @@ def recolor(
         The recolored texture; the drawing, alpha and unselected pixels are unchanged.
 
     Raises:
-        SpecError: A rule selects nothing, or ``base`` has another size.
+        SpecError: A rule selects nothing, an area goes past the texture, or ``base`` has
+            another size.
     """
     pool = candidate_mask(img, base)
     out = img.copy()
     for index, rule in enumerate(rules):
-        chosen = select_colors(img, pool, rule.source, has_base=base is not None)
+        region = pool & area_mask(img.shape, rule.area)
+        chosen = select_colors(img, region, rule.source, has_base=base is not None)
         if not chosen.any():
             source = rule.source if isinstance(rule.source, str) else rule.source.to_hex()
+            where = "" if rule.area is None else f" in area {list(rule.area)}"
             msg = (
-                f"recolor[{index}] (source={source!r}) selected no pixel: use a 'source' color "
-                "taken from get_vanilla_texture, or check 'base'"
+                f"recolor[{index}] (source={source!r}) selected no pixel{where}: use a 'source' "
+                "color taken from get_vanilla_texture, or check 'base' and 'area'"
             )
             raise SpecError(msg)
         out[chosen] = transfer(img, chosen, rule.to)[chosen]
@@ -156,13 +183,16 @@ def recolor(
 
 
 def color_counts(img: RGBAImage) -> list[ColorCount]:
-    """Opaque colors of ``img`` with their pixel counts, most used first (ties by hex)."""
-    pixels = img[img[..., 3] >= _OPAQUE_MIN]
+    """Visible colors (alpha > 0) of ``img`` with their pixel counts, most used first (ties by hex).
+
+    The alpha is not part of the color: the same RGB at two alphas counts as one color.
+    """
+    pixels = img[img[..., 3] > 0][:, :3]
     if len(pixels) == 0:
         return []
     values, counts = np.unique(pixels, axis=0, return_counts=True)
     items = [
-        (Color.from_rgba(*(int(c) for c in value[:3])), int(count))
+        (Color.from_rgba(*(int(c) for c in value)), int(count))
         for value, count in zip(values, counts, strict=True)
     ]
     items.sort(key=lambda item: (-item[1], item[0].to_hex()))
