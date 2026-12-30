@@ -1,6 +1,6 @@
 """Ports the application depends on, implemented elsewhere (Exporter: SPEC-010)."""
 
-from typing import Protocol
+from typing import Any, Protocol
 
 from texture_gen.domain.export import ExportResult
 from texture_gen.domain.report import TextureResult
@@ -19,5 +19,15 @@ class Exporter(Protocol):
 
         Returns:
             The files created, updated and skipped.
+        """
+        ...
+
+    def export_screen(self, name: str, data: Any, export: ExportSpec) -> ExportResult:
+        """Write where the elements of a screen are.
+
+        Args:
+            name: Its name.
+            data: The content of the file.
+            export: Mod id, resources root and overwrite/dry-run flags.
         """
         ...

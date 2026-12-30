@@ -3,6 +3,7 @@
 import json
 import re
 from pathlib import Path
+from typing import Any
 
 from texture_gen.domain.export import ExportResult
 from texture_gen.domain.report import TextureResult
@@ -16,6 +17,8 @@ from texture_gen.infra.exporter.files import (
 )
 from texture_gen.infra.exporter.registry import kind_exporter
 
+SCREENS = "gui_screens"
+"""Folder of the places of a screen's elements, in the mod's assets."""
 LANG = "en_us"
 """The language the game falls back to."""
 
@@ -83,6 +86,20 @@ class AssetsExporter:
             named = _named(path, kind.lang_key, export.display_name, _readable(spec.name))
             planned += [] if named is None else [named]
         return _written(planned, list(kind.notes), resources, export)
+
+    def export_screen(self, name: str, data: Any, export: ExportSpec) -> ExportResult:
+        """Write where the elements of a screen are, ``gui_screens/<name>.json`` (SPEC-042).
+
+        Raises:
+            ExportError: The folder does not exist or the file cannot be written.
+        """
+        resources = resources_folder(Path(export.root), export.modid)
+        path = resources / "assets" / export.modid / SCREENS / f"{name}.json"
+        note = (
+            f"the game ignores {SCREENS}/{name}.json: it says where each element is, for the code "
+            "(or a library) that opens the screen. Export its gui textures and icons too"
+        )
+        return _written([PlannedFile(path, json_bytes(data))], [note], resources, export)
 
 
 def _written(

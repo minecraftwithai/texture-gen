@@ -371,6 +371,25 @@ one legend, so that they match. Each has its size, its states and its borders.
 - A piece of the game as the start: `{"type": "sprite", "name": "gui/widgets", "box": [0, 66, 200, 20]}`
   (1.20.1); from 1.20.2 on each piece is a texture, `gui/sprites/widget/button`.
 
+### Whole screens: `preview_screen`
+
+A skill tree, a bar over the game, a book, a chest. First the pieces (`gui`) and the icons (items), then
+`preview_screen` with the place of each element. It draws with the game's own font.
+
+`{"name": "skill_tree", "elements": [{"id": "panel", "type": "piece", "piece": "stone_gui/button", "size": [200, 140],
+"anchor": "center", "children": [{"id": "title", "type": "text", "text": "Magic", "anchor": "top", "at": [0, 8]}, …]}]}`
+
+- `at` goes from the `anchor` point of the parent to the same point of the element. What belongs together
+  goes in `children`: an icon in its node, a text on its panel.
+- A tree: nodes are pieces with states (locked, open, bought), `line` with `"link": ["root", "fire"]`. Give
+  the path already bought another color, and write its lines last: they cover the others. Leave at least
+  half a node between nodes.
+- Larger than the window: `canvas` and `scroll`; titles and points left are `"fixed": true`.
+- Over the game (mana, powers): `"background": "world"`, anchored to an edge; the hotbar takes 182×22 at the
+  bottom center, hearts and food the 17 pixels above it.
+- See other moments with `name` and `overrides`: an empty bar, a longer text, every node bought.
+- The mod gets the places in `gui_screens/<name>.json`; opening the screen is code. Say so to the user.
+
 ### Things that move: `animation`
 
 Items and blocks only (a mob moves with its model). The still drawing must be good first: animate

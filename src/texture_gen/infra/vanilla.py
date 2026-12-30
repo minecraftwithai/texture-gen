@@ -21,6 +21,7 @@ import numpy as np
 from PIL import Image, UnidentifiedImageError
 
 from texture_gen.domain.animation import Strip, Timing
+from texture_gen.domain.font import FontSource, LetterSheet
 from texture_gen.domain.types import RGBAImage
 from texture_gen.domain.vanilla import VanillaDownload, is_entity_texture
 from texture_gen.errors import VanillaError
@@ -114,11 +115,34 @@ def _strip(img: RGBAImage, section: dict[str, Any]) -> Strip | None:
     return Strip(frames, Timing.from_mcmeta(section, len(frames)))
 
 
+_LETTER_HEIGHT = 8
 VanillaKind = Literal["block", "item", "entity", "particle", "gui"]
 
 
 def _is_kind(name: str, kind: str) -> bool:
     return is_entity_texture(name) if kind == "entity" else name.startswith(f"{kind}/")
+
+
+def _read_font(
+    jar: zipfile.ZipFile, name: str, sheets: list[LetterSheet], spaces: dict[str, float]
+) -> None:
+    """Add what a font file has, and the ones it refers to, in order."""
+    font = json.loads(jar.read(f"assets/minecraft/font/{name.removeprefix('minecraft:')}.json"))
+    for provider in font["providers"]:
+        match provider["type"]:
+            case "reference":
+                _read_font(jar, provider["id"], sheets, spaces)
+            case "space":
+                spaces.update(provider["advances"])
+            case "bitmap":
+                file = provider["file"].removeprefix("minecraft:")
+                with Image.open(io.BytesIO(jar.read(f"{TEXTURES_PREFIX}{file}"))) as opened:
+                    image = np.array(opened.convert("RGBA"), dtype=np.uint8)
+                chars = tuple(provider["chars"])
+                height = provider.get("height", _LETTER_HEIGHT)
+                sheets.append(LetterSheet(image, chars, height, provider["ascent"]))
+            case _:  # Unifont: letters the other sheets do not have
+                pass
 
 
 class VanillaLibrary:
@@ -291,6 +315,26 @@ class VanillaLibrary:
             msg = f"vanilla texture {texture!r} of Minecraft {installed.id} cannot be decoded"
             raise VanillaError(msg) from exc
         return rgba, None if section is None else _strip(rgba, section)
+
+    def read_font(self, version: str | None = None) -> FontSource:
+        """The letters the game writes with (its default font, without the ones of Unifont).
+
+        Args:
+            version: Minecraft version; null for the newest installed release.
+
+        Raises:
+            VanillaError: Missing version, or a font that cannot be read.
+        """
+        installed = self._installed(version)
+        sheets: list[LetterSheet] = []
+        spaces: dict[str, float] = {}
+        try:
+            with zipfile.ZipFile(installed.jar) as jar:
+                _read_font(jar, "minecraft:default", sheets, spaces)
+        except (KeyError, ValueError, OSError) as exc:
+            msg = f"the font of Minecraft {installed.id} cannot be read: {exc}"
+            raise VanillaError(msg) from exc
+        return FontSource(tuple(sheets), spaces)
 
     # ------------------------------------------------------------------ download
 

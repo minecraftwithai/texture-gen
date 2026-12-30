@@ -28,6 +28,7 @@ from texture_gen.domain.model import ModelImport, ModelSpec
 from texture_gen.domain.patch import PixelEdit
 from texture_gen.domain.reference import ReferenceAnalysis
 from texture_gen.domain.report import TextureResult
+from texture_gen.domain.screen import Override, ScreenResult, ScreenSpec
 from texture_gen.domain.sizes import MAX_SIZE
 from texture_gen.domain.spec import MODID_PATTERN, ExportSpec, TextureSpec
 from texture_gen.domain.sprite import MAX_SPRITE_SIDE, SpriteImport
@@ -79,7 +80,7 @@ Pick by what the user has:
   {"states": {"lit=true": {"layers": [...]}}}. Plants: 'block' {"shape": "cross"}, with 'stages'.
 - Worn armor: kind='entity' on 'armor_outer' and 'armor_leggings', with 'armor'.
 - Particles: kind='particle', 'frames' and how they move; a GIF plays the effect.
-- Pieces of a screen (panel, button, bar): kind='gui'.
+- Screens: kind='gui' for the pieces (panel, button, bar), then preview_screen to put them together.
 
 Look at it better: "compare_with": "item/diamond_sword" puts the closest game texture beside it;
 "in_hand": "handheld" (tools) or "generated" shows it in the player's hand.
@@ -415,7 +416,7 @@ def _add_model_tools(server: MCPServer, service: TextureService, policy: PathPol
 def _add_export_tool(server: MCPServer, service: TextureService, policy: PathPolicy) -> None:
     @server.tool(structured_output=False)
     def export_texture(  # noqa: PLR0913, PLR0917
-        name: Annotated[str, Field(description="A generated texture, by its 'name'.")],
+        name: Annotated[str, Field(description="A generated texture or screen, by its 'name'.")],
         modid: Annotated[
             str, Field(pattern=MODID_PATTERN, description="The mod's id, e.g. 'ogremod'.")
         ],
@@ -459,6 +460,50 @@ def _add_export_tool(server: MCPServer, service: TextureService, policy: PathPol
             return _export_result(service.export_texture(name, export), export)
 
 
+def _screen_result(result: ScreenResult) -> CallToolResult:
+    image = base64.b64encode(result.preview_path.read_bytes()).decode("ascii")
+    text = json.dumps(result.model_dump(mode="json"), ensure_ascii=False)
+    return CallToolResult(
+        content=[
+            TextContent(type="text", text=text),
+            ImageContent(type="image", data=image, mime_type="image/png"),
+        ]
+    )
+
+
+def _add_screen_tool(server: MCPServer, service: TextureService) -> None:
+    @server.tool(structured_output=False)
+    def preview_screen(
+        spec: Annotated[
+            ScreenSpec | None, Field(description="The screen. Null: one made before, by 'name'.")
+        ] = None,
+        name: Annotated[
+            str | None, Field(description="A screen made before, to see it again with overrides.")
+        ] = None,
+        overrides: Annotated[
+            dict[str, Override] | None,
+            Field(
+                description=(
+                    "Another moment of the screen, by element id: {'node_fire': {'state': "
+                    "'bought'}, 'mana_bar': {'value': 0.3}}. It changes only this preview."
+                )
+            ),
+        ] = None,
+    ) -> CallToolResult:
+        """See a whole screen of the mod: a skill tree, a bar over the game, a book, a chest.
+
+        First make its pieces (kind='gui') and icons with generate_texture. Then say where each
+        element is; texts use the game's own font. LOOK at the image and at the 'issues', correct
+        and call again. export_texture with the screen's name puts the places in the mod.
+        """
+        with _tool_errors():
+            chosen = spec if spec is not None else name
+            if chosen is None:
+                msg = "preview_screen needs 'spec', or the 'name' of a screen made before"
+                raise ToolError(msg)
+            return _screen_result(service.preview_screen(chosen, overrides))
+
+
 def build_server(
     service: TextureService | None = None, policy: PathPolicy | None = None
 ) -> MCPServer:
@@ -477,6 +522,7 @@ def build_server(
     _add_image_tools(server, service, policy)
     _add_model_tools(server, service, policy)
     _add_export_tool(server, service, policy)
+    _add_screen_tool(server, service)
 
     @server.tool()
     def get_spec_schema() -> dict[str, Any]:

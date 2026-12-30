@@ -22,6 +22,7 @@ from texture_gen.application.layout import (
     spec_json,
 )
 from texture_gen.application.ports import Exporter
+from texture_gen.application.screens import Screens
 from texture_gen.core.animation import is_still
 from texture_gen.core.color.presets import get_preset, list_presets
 from texture_gen.core.compose import vanilla_patterns
@@ -76,6 +77,7 @@ from texture_gen.domain.model import ModelImport, ModelInfo, ModelSource, ModelS
 from texture_gen.domain.patch import PixelEdit
 from texture_gen.domain.reference import ReferenceAnalysis, ReferenceColor
 from texture_gen.domain.report import Issue, Report, TextureResult
+from texture_gen.domain.screen import Override, ScreenResult, ScreenSpec
 from texture_gen.domain.sketch import rewrite_sketches, sketches
 from texture_gen.domain.spec import ExportSpec, ReferenceSpec, TextureSpec
 from texture_gen.domain.sprite import (
@@ -682,8 +684,28 @@ class TextureService:
             result = result.model_copy(update={"report": report})
         return self._exporter.export(result, export)
 
+    def preview_screen(
+        self, screen: ScreenSpec | str, overrides: Mapping[str, Override] | None = None
+    ) -> ScreenResult:
+        """Put a screen together and see it as in the game (SPEC-042).
+
+        Args:
+            screen: The screen, or the name of one made before.
+            overrides: Other states, texts or values by element id, only for this preview.
+
+        Raises:
+            SpecError: An element, piece, state or icon that does not exist or does not fit.
+            VanillaError: The user's game, which has the font, is not available.
+        """
+        screens = self._screens()
+        spec = screens.saved(screen) if isinstance(screen, str) else screen
+        return screens.preview(spec, overrides)
+
+    def _screens(self) -> Screens:
+        return Screens(self._workdir, self._vanilla, self._target.version)
+
     def export_texture(self, name: str, export: ExportSpec) -> ExportResult:
-        """The same for a texture made before, by name.
+        """The same for a texture or a screen made before, by name.
 
         Args:
             name: The ``name`` of its spec.
@@ -696,6 +718,9 @@ class TextureService:
             SpecError: No texture with that name in the work dir.
             ExportError: The export failed; nothing was written.
         """
+        screen = self._screens().data(name)
+        if screen is not None:
+            return self._exporter.export_screen(name, screen, export)
         return self.export(self._generated(name), export)
 
     def _generated(self, name: str) -> TextureResult:
