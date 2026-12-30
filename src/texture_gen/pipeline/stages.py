@@ -37,6 +37,7 @@ from texture_gen.core.preview import (
     item_panels,
     upscale,
 )
+from texture_gen.core.preview.held import held_row
 from texture_gen.core.preview.model3d import model_scale, model_views, render_model
 from texture_gen.core.reference import cluster_colors, fit_display
 from texture_gen.core.validation import ValidationContext, validate
@@ -467,7 +468,8 @@ class RenderPreview:
     """Compose the preview sheet (SPEC-009): item, block or entity sheet (SPEC-017).
 
     In mode='vanilla' a last row shows the vanilla texture next to the result; with
-    ``compare_with``, another one shows the game texture to judge it against.
+    ``compare_with``, another one shows the game texture to judge it against. With ``in_hand``,
+    an item gets a row with the player holding it (SPEC-024).
     """
 
     name: str = "render_preview"
@@ -498,4 +500,6 @@ class RenderPreview:
         if ctx.comparison is not None:
             tiled = ctx.spec.kind is TextureKind.BLOCK
             rows.append(game_row(main, ctx.comparison, tiled=tiled))
+        if ctx.spec.in_hand is not None:
+            rows.append(held_row(main, ctx.spec.in_hand))
         return replace(ctx, preview=compose_sheet(rows))

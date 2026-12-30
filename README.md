@@ -196,6 +196,11 @@ pinta. O Claude olha a prévia e corrige as linhas. Exemplo, uma gema:
 Para lâminas, cabos e hastes, a forma `band` leva um corte escrito pelo Claude ao longo de um eixo. Com
 `"compare_with": "item/netherite_sword"`, a prévia mostra o resultado ao lado da textura do jogo.
 
+Com `"in_hand": "handheld"` (ferramentas, armas e cajados) ou `"generated"` (os demais itens), a prévia mostra também o
+item na mão, em 1ª pessoa e na visão dos outros jogadores. O jogo usa a mesma textura nos dois casos.
+Para um cajado ou uma lança, `in_hand` aceita também uma pose própria (`rotation`, `translation` e `scale`), com os mesmos
+números do `display` do modelo do mod.
+
 As correções feitas com `patch_texture` ficam no `.spec.json` (campo `edits`) e voltam ao gerar de novo.
 
 **Base vanilla (para variantes).** Quando o pedido é uma versão de algo que já existe, o Claude parte da textura do jogo

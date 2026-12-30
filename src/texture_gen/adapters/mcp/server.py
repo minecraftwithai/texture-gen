@@ -53,6 +53,13 @@ Two ways, pick by what the user wants:
      'sections' is what a column reads, top to bottom, in legend characters.
    - Set "compare_with": "item/diamond_sword" (the closest game texture) to see both side by side
      in the preview, large and at inventory size.
+   - Set "in_hand": "handheld" (tools, weapons, staffs) or "generated" (other items) to also see
+     the item in the player's hand, in first person and as other players see it. The game uses the
+     same texture there: no second drawing is needed. Long things (staff, spear) look short in the
+     default pose; a larger one, held by the middle: "in_hand": {"parent": "handheld",
+     "thirdperson": {"rotation": [0, -90, 35], "translation": [0, 3.5, 1], "scale": 1.6},
+     "firstperson": {"rotation": [0, -90, 25], "translation": [0, 4, -4], "scale": 1}}. Give the
+     user these numbers: they go in "display" of the item's model in the mod.
    - A block whose faces differ: compose.faces {"top": [layers], "side": [layers], ...} instead of
      compose.layers.
    - Materials and shapes help with backgrounds and large areas:

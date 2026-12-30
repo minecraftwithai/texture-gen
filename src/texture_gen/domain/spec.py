@@ -13,6 +13,7 @@ from pydantic import Field, ValidationInfo, field_validator, model_validator
 from texture_gen.domain.base import DomainModel
 from texture_gen.domain.color import SNAKE_CASE, Color, PaletteSpec
 from texture_gen.domain.compose import ComposeSpec
+from texture_gen.domain.hand import HandPose, HeldParent
 from texture_gen.domain.patch import PixelEdit
 from texture_gen.domain.types import Face, LightDirection, Mode, TextureKind
 from texture_gen.domain.vanilla import ENTITY_PREFIX, VanillaSpec
@@ -221,6 +222,15 @@ class TextureSpec(DomainModel):
             "change the texture. Items and blocks only; needs the user's Minecraft."
         ),
     )
+    in_hand: HeldParent | HandPose | None = Field(
+        default=None,
+        description=(
+            "Items only: also show the item in the player's hand in the preview (first person, "
+            "and as other players see it). 'handheld' for tools, weapons and staffs, 'generated' "
+            "for other items: the parent of the item's model in the mod. An object sets a custom "
+            "pose (larger, shifted, leaning). It does not change the texture."
+        ),
+    )
     edits: dict[Face, tuple[PixelEdit, ...]] = Field(
         default_factory=dict,
         description=(
@@ -306,6 +316,16 @@ class TextureSpec(DomainModel):
     def _compare_is_not_for_entities(cls, value: str | None, info: ValidationInfo) -> str | None:
         if value is not None and info.data.get("kind") is TextureKind.ENTITY:
             msg = "'compare_with' is only for items and blocks: the 3D views show a mob"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("in_hand")
+    @classmethod
+    def _in_hand_is_for_items(
+        cls, value: HeldParent | HandPose | None, info: ValidationInfo
+    ) -> HeldParent | HandPose | None:
+        if value is not None and info.data.get("kind") is not TextureKind.ITEM:
+            msg = "'in_hand' is only for kind='item'; remove it"
             raise ValueError(msg)
         return value
 

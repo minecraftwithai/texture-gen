@@ -81,6 +81,21 @@ Put a `grid` on top for what is not regular: guard, gem, chips, pommel.
   block): the preview shows both side by side, large and at inventory size. Does yours belong in the
   same game? Compare contrast, how dark the edges are, how busy it is.
 
+- Tool, weapon or staff: set `"in_hand": "handheld"` (other items: `"generated"`). The preview adds
+  the player's own view and what other players see. The game holds the item by the bottom left of
+  the texture: is there enough handle below the hand's position, and does the shape read from the
+  side? The same texture is used there; the item's model in the mod must have the parent
+  `item/handheld` (or `item/generated`).
+- A staff or spear looks short in the default pose, which is made for swords. Do not redraw it: give
+  `in_hand` an object with `thirdperson` and `firstperson` (`rotation`, `translation`, `scale`).
+  A larger `scale` shows more handle behind the hand; `translation` y slides the item along the
+  hand, forward when it grows; `rotation` z leans it. The same numbers go in the item's model, in
+  `display`, as `thirdperson_righthand` and `firstperson_righthand` (`scale` three times).
+- A longer handle, with everything else the same size, does not fit in a texture that already goes
+  from corner to corner. Do as the game's spears: a second texture for the hand,
+  `<name>_in_hand` with `size` 32, the same pixels plus the extra handle, and twice the `scale`.
+  The inventory keeps the 16×16 one; `items/<name>.json` picks the texture by `display_context`.
+
 - At the real size (SLOT, TILE 3×3, CUBE or the 3D views), is it obvious what it is?
 - Is every feature the user asked for there, in the color they asked for?
 - Is the light on the top left everywhere?
