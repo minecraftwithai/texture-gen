@@ -11,11 +11,13 @@ row 5).
 
 import re
 from collections import Counter
+from itertools import pairwise
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
     Field,
+    NonNegativeFloat,
     NonNegativeInt,
     PositiveFloat,
     PositiveInt,
@@ -33,12 +35,14 @@ PATTERN_PATTERN = r"^(flat|noise|vanilla:(block|item)/[a-z0-9_]+(/[a-z0-9_]+)*)$
 VANILLA_PATTERN_PREFIX = "vanilla:"
 REF_PREFIX = "ref:"
 REF_PATTERN = r"^ref:[0-9]+$"
+_MIN_STEP = 1e-6
 _FACE_COVERAGE = frozenset({Face.TOP, Face.SIDE})
 _HEX_LIKE = re.compile(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})")
 
 # Plain aliases (not ``type``): they stay inline in the JSON Schema, without undocumented $defs.
 Point = tuple[float, float]
 PixelPoint = tuple[int, int]
+Share = Annotated[float, Field(ge=0.0, le=1.0)]
 RefColor = Annotated[str, Field(pattern=REF_PATTERN)]
 """A color group of the reference image, ``'ref:N'`` (SPEC-019)."""
 
@@ -286,17 +290,102 @@ class Band(DomainModel):
         return self
 
 
+class Taper(DomainModel):
+    """A shape that thickens and thins along an axis: clubs, horns, bottles, teeth (SPEC-028).
+
+    It is worked out, not counted: both sides of the axis always match.
+    """
+
+    type: Literal["taper"] = Field(default="taper", description="Shape kind.")
+    points: tuple[Point, ...] = Field(
+        min_length=2,
+        description=(
+            "Pixels [[x, y], ...] the axis goes through, from start to end; 3 or more make a "
+            "curve (a horn). [7.5, 0] is between columns 7 and 8, for an even width."
+        ),
+    )
+    widths: tuple[tuple[Share, NonNegativeFloat], ...] = Field(
+        min_length=1,
+        description=(
+            "Width in pixels at points of the axis, [[position from 0 (start) to 1 (end), "
+            "width], ...], e.g. [[0, 2], [0.5, 3], [0.8, 7], [1, 6]]. Measured across the axis."
+        ),
+    )
+    section: str = Field(
+        min_length=1,
+        description=(
+            "Tones across the shape in characters of 'legend', light side (top left) first, "
+            "e.g. 'lmmd'. They stretch and shrink with the width. '.' paints nothing."
+        ),
+    )
+    outline: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=2,
+        description=(
+            "Character of the 1 px edge, or two: the light side's and the dark side's, e.g. "
+            "'ok'. Where the shape is a thin line there is no edge. Null: no edge."
+        ),
+    )
+    smooth: bool = Field(
+        default=True,
+        description="Curve between the points and between the widths. False: straight pieces.",
+    )
+    cap: Literal["flat", "round"] = Field(
+        default="flat", description="Both ends: cut straight, or rounded beyond the axis."
+    )
+
+    @field_validator("points")
+    @classmethod
+    def _has_an_axis(cls, points: tuple[Point, ...]) -> tuple[Point, ...]:
+        if len(set(points)) == 1:
+            msg = "every point of the axis is the same: a taper needs a direction"
+            raise ValueError(msg)
+        return points
+
+    @field_validator("widths")
+    @classmethod
+    def _positions_go_up(
+        cls, widths: tuple[tuple[float, float], ...]
+    ) -> tuple[tuple[float, float], ...]:
+        at = [position for position, _ in widths]
+        if any(b - a < _MIN_STEP for a, b in pairwise(at)):
+            msg = f"the positions of 'widths' must go up from 0 to 1, got {at}"
+            raise ValueError(msg)
+        if all(width == 0 for _, width in widths):
+            msg = "every width is 0: the shape would be empty"
+            raise ValueError(msg)
+        return widths
+
+
 Shape = Annotated[
-    Fill | Rect | Ellipse | Polygon | Line | Pixels | Region | Grid | Band | SpriteShape,
+    Fill | Rect | Ellipse | Polygon | Line | Pixels | Region | Grid | Band | Taper | SpriteShape,
     Field(discriminator="type"),
 ]
-Drawing = Grid | Band
+Drawing = Grid | Band | Taper
 """Shapes written with characters of ``compose.legend``."""
 
 
 def drawing_text(shape: Drawing) -> tuple[str, ...]:
-    """The characters of a drawing: the rows of a grid or the sections of a band."""
-    return shape.rows if isinstance(shape, Grid) else shape.sections
+    """The characters of a drawing: rows of a grid, sections of a band, tones of a taper."""
+    match shape:
+        case Grid():
+            return shape.rows
+        case Band():
+            return shape.sections
+        case Taper():
+            return (shape.section, shape.outline or "")
+
+
+def _place(shape: Drawing, text: int, character: int) -> str:
+    """Where a character of :func:`drawing_text` is, in the words of the shape's fields."""
+    match shape:
+        case Grid():
+            return f"row {text}, column {character}"
+        case Band():
+            return f"section {text}, character {character}"
+        case Taper():
+            return f"'{('section', 'outline')[text]}', character {character}"
 
 
 class LayerSpec(DomainModel):
@@ -306,7 +395,8 @@ class LayerSpec(DomainModel):
         default_factory=Fill,
         description=(
             "What to paint, by 'type': 'grid' (free drawing, one character per pixel), 'band' (a "
-            "cross-section along an axis: blades, handles), 'sprite' (a ready-made drawing: "
+            "cross-section along an axis: blades, handles), 'taper' (thickens and thins along an "
+            "axis: clubs, horns, bottles), 'sprite' (a ready-made drawing: "
             "imported pixel art or a game texture, to edit) or a shape "
             "filled with 'material': fill, rect, ellipse, polygon, line, pixels or region."
         ),
@@ -316,7 +406,7 @@ class LayerSpec(DomainModel):
         pattern=SNAKE_CASE,
         description=(
             "Name of a material in 'materials'. Required, except with 'erase' or a 'grid', "
-            "'band' or 'sprite' shape (they bring their colors)."
+            "'band', 'taper' or 'sprite' shape (they bring their colors)."
         ),
     )
     shading: Literal["flat", "bevel", "dome"] = Field(
@@ -472,7 +562,7 @@ class ComposeSpec(DomainModel):
 
     @property
     def is_drawn(self) -> bool:
-        """Whether some layer is a drawing (``grid``, ``band``, ``sprite``), kept as written."""
+        """Whether some layer is a drawing (grid, band, taper, sprite), kept as written."""
         return any(
             isinstance(layer.shape, Drawing | SpriteShape) for _, layer in self.named_layers()
         )
@@ -560,13 +650,11 @@ class ComposeSpec(DomainModel):
         for where, layer in self.named_layers():
             if not isinstance(layer.shape, Drawing) or layer.erase:
                 continue
-            is_grid = isinstance(layer.shape, Grid)
             for y, row in enumerate(drawing_text(layer.shape)):
                 for x, char in enumerate(row):
                     if char != EMPTY_CELL and char not in self.legend:
-                        at = f"row {y}, column {x}" if is_grid else f"section {y}, character {x}"
                         msg = (
-                            f"{where} uses {char!r} at {at}, which is not "
+                            f"{where} uses {char!r} at {_place(layer.shape, y, x)}, which is not "
                             f"in 'legend' ({known}); use '.' for no paint"
                         )
                         raise ValueError(msg)

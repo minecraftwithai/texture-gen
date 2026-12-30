@@ -1,6 +1,6 @@
 # SPEC-028 — Formas que engrossam e afinam
 
-- **Status:** Todo
+- **Status:** Review
 - **Fase:** 3
 - **Depende de:** SPEC-022, SPEC-023, SPEC-027
 - **Pacotes afetados:** `src/texture_gen/domain/compose.py`, `src/texture_gen/core/compose/taper.py`,
@@ -55,12 +55,12 @@ class Taper(DomainModel):             # LayerSpec.shape
 - `material` e `shading` não valem, como em `grid`. `mirror`, `erase`, `part` e `face` valem.
 
 ## Critérios de aceite
-- [ ] CA1 Eixos a 0°, 45° e 90° dão silhuetas simétricas, para larguras quaisquer (teste de propriedade).
-- [ ] CA2 A largura medida em cada ponto difere no máximo 1 pixel da pedida.
-- [ ] CA3 Um eixo curvo de 3 pontos dá uma forma contínua, sem buracos e sem pixels soltos.
-- [ ] CA4 A luz fica no alto e à esquerda em eixos nas oito direções; o contorno tem 1 pixel.
-- [ ] CA5 Pontos fora de ordem em `widths`, um só ponto no eixo ou largura negativa dão erro que diz o que corrigir.
-- [ ] CA6 O guia tem uma clava, um chifre e uma garrafa prontos, e eles geram sem avisos.
+- [x] CA1 Eixos a 0°, 45° e 90° dão silhuetas simétricas, para larguras quaisquer (teste de propriedade).
+- [x] CA2 A largura medida em cada ponto difere no máximo 1 pixel da pedida.
+- [x] CA3 Um eixo curvo de 3 pontos dá uma forma contínua, sem buracos e sem pixels soltos.
+- [x] CA4 A luz fica no alto e à esquerda em eixos nas oito direções; o contorno tem 1 pixel.
+- [x] CA5 Pontos fora de ordem em `widths`, um só ponto no eixo ou largura negativa dão erro que diz o que corrigir.
+- [x] CA6 O guia tem uma clava, um chifre e uma garrafa prontos, e eles geram sem avisos.
 
 ## Testes
 Unit e propriedade em `core/compose/taper.py`; golden dos três exemplos do guia.

@@ -77,6 +77,23 @@ diagonal goes wrong; a `band` layer does the counting and you still choose every
 
 Put a `grid` on top for what is not regular: guard, gem, chips, pommel.
 
+### Things that thicken and thin: `taper`
+
+A club, horn, tooth, bottle or flame is an axis plus its width at a few points. Do not count it by
+hand and do not stack ellipses: a `taper` layer works out the outline, equal on both sides.
+
+- `points`: the axis, from start to end. Two make it straight, three or more a curve.
+  `[7.5, 3]` is between columns 7 and 8: use it for an even width (a bottle).
+- `widths`: `[[0, 2], [0.4, 2.4], [0.75, 6.4], [1, 5]]` is a thin handle, a head that swells and a
+  slightly narrower end. Measure them on the image: width of each part / length.
+- `section`: tones from the light side to the dark one, stretched to the width (`"lmmd"`).
+- `outline`: `"ok"` is a 1 px edge, `o` on the light side and `k` on the dark one. Where the shape
+  is one or two pixels wide only the edge or the tone fits: about 2.4 gives edge, tone, edge.
+- `cap`: `"round"` for clubs and bones, `"flat"` for bottles and cut wood.
+
+Put a `grid` on top for teeth, bands, a cork or the grain of the wood. Groups of 2 or 3 pixels
+that touch the outline read as spikes; loose pixels read as dirt.
+
 ### Start from a drawing: `sprite`
 
 Editing a good drawing beats inventing one. Two sources:
@@ -204,6 +221,43 @@ them into the rock. Without the game installed, draw the stone too, with 3 or 4 
 A block whose faces differ (grass, a log, a furnace) uses `"faces": {"top": [...], "side": [...],
 "bottom": [...]}` in place of `layers`, with the same legend. Draw the edge where two faces meet
 so that it continues: the grass of `top` hangs over the first rows of `side`.
+
+### Item: spiked club, with a taper
+
+The club is one `taper`; the grid only adds the bone spikes, in groups that touch its edge.
+
+```json
+{
+  "name": "spiked_club", "kind": "item", "mode": "compose",
+  "compose": {
+    "legend": {
+      "o": "#4a2b1a", "k": "#241210", "l": "#a8693a", "m": "#7d4a29", "d": "#5c3520",
+      "w": "#f0e2cf"
+    },
+    "layers": [
+      {"shape": {"type": "taper", "points": [[2, 13], [13, 2]],
+        "widths": [[0, 2], [0.4, 2.4], [0.75, 6.4], [1, 5]],
+        "section": "lmmd", "outline": "ok", "cap": "round"}},
+      {"shape": {"type": "grid", "x": 6, "y": 1, "rows": [
+        "..ww....",
+        "..w.....",
+        "........",
+        "........",
+        "w.......",
+        "w.....ww",
+        ".......w",
+        "........",
+        "..ww....",
+        "...w...."
+      ]}}
+    ]
+  }
+}
+```
+
+A horn: `"points": [[3, 10], [8, 12], [12, 8], [13, 1]], "widths": [[0, 6], [0.5, 4.5], [1, 1.6]]`.
+A bottle: `"points": [[7.5, 3], [7.5, 14]], "widths": [[0, 4], [0.3, 4], [0.55, 10], [0.85, 10],
+[1, 8]]`, with a second, smaller taper for the liquid.
 
 ### Item in 32×32: greatsword from a photo, with bands and a grid
 
