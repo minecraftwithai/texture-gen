@@ -16,6 +16,8 @@ SPRITE_NAME_PATTERN = r"^([a-z][a-z0-9_]*|(block|item)/[a-z0-9_]+(/[a-z0-9_]+)*)
 """An imported sprite (``club_1``) or a vanilla texture (``item/mace``)."""
 MAX_SPRITE_SIDE = 256
 """Largest side of a drawing read from an image (the game's largest mob texture)."""
+MAX_SPRITE_COLORS = 64
+"""Most colors of the texture of an imported model: the legend keeps room for new ones."""
 MAX_MEASURED_SIDE = 128
 """Largest side found without help; more pixels need 'pixels' (or an exact enlargement)."""
 

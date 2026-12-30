@@ -5,6 +5,7 @@ from texture_gen.core.sprite.pixelgrid import PixelGrid, exact_scale, find_grid,
 from texture_gen.core.sprite.read import (
     CHARACTERS,
     ReadDrawing,
+    fewer_colors,
     read_drawings,
     sprite_from_pixels,
 )
@@ -19,6 +20,7 @@ __all__ = [
     "edited_cells",
     "exact_scale",
     "expand_sprites",
+    "fewer_colors",
     "find_grid",
     "import_sheet",
     "read_drawings",

@@ -77,7 +77,7 @@ def test_bad_box(edit: dict[str, object], message: str) -> None:
 
 
 def _expand(compose: dict[str, object], size: int = 16) -> ComposeSpec:
-    return expand_sprites(ComposeSpec.model_validate(compose), size, lambda _: SMALL)
+    return expand_sprites(ComposeSpec.model_validate(compose), (size, size), lambda _: SMALL)
 
 
 def _grid(compose: ComposeSpec, index: int = 0) -> Grid:
@@ -133,7 +133,7 @@ def test_spec_without_sprites_is_untouched() -> None:
     compose = ComposeSpec.model_validate(
         {"legend": {"a": "#abcdef"}, "layers": [{"shape": {"type": "grid", "rows": ["a"]}}]}
     )
-    assert expand_sprites(compose, 16, lambda _: SMALL) is compose
+    assert expand_sprites(compose, (16, 16), lambda _: SMALL) is compose
 
 
 def test_faces_are_expanded_too() -> None:

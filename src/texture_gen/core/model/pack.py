@@ -1,6 +1,6 @@
 """New models (SPEC-021): place the boxes on the atlas and check the model before painting it."""
 
-from collections.abc import Iterator
+from collections.abc import Hashable, Iterator, Mapping
 
 import numpy as np
 
@@ -23,6 +23,8 @@ ATLAS_SIZES: tuple[tuple[int, int], ...] = (
 )
 """``(width, height)`` tried in order; the first one where every box fits is used."""
 MAX_CUBES = 256
+MAX_IMPORTED_CUBES = 1024
+"""The same for a ready-made model: nobody has to describe its boxes."""
 
 type _Slot = tuple[int, int]
 """``(part index, cube index)``."""
@@ -30,7 +32,7 @@ type _Slot = tuple[int, int]
 
 def footprint(cube: CubeSpec) -> tuple[int, int]:
     """``(width, height)`` a box takes on the atlas: ``(2d + 2w, d + h)``."""
-    w, h, d = cube.size
+    w, h, d = cube.uv_size
     return 2 * d + 2 * w, d + h
 
 
@@ -43,22 +45,34 @@ def _cubes(model: ModelSpec) -> Iterator[tuple[_Slot, CubeSpec]]:
 def _fixed_mask(model: ModelSpec, width: int, height: int) -> np.ndarray:
     mask = np.zeros((height, width), dtype=bool)
     for _, cube in _cubes(model):
-        if cube.uv is None:
+        if _is_loose(cube):
             continue
         for u, v, w, h in face_rects(cube).values():
             mask[v : v + h, u : u + w] = True
     return mask
 
 
-def _shelves(model: ModelSpec, width: int, height: int) -> dict[_Slot, tuple[int, int]] | None:
-    """Shelf packing of the boxes without ``uv``, tallest first, around the fixed ones."""
-    taken = _fixed_mask(model, width, height)
-    loose = [(slot, cube) for slot, cube in _cubes(model) if cube.uv is None]
-    loose.sort(key=lambda item: (-footprint(item[1])[1], item[0]))
-    placed: dict[_Slot, tuple[int, int]] = {}
+def _is_loose(cube: CubeSpec) -> bool:
+    """Whether the box still needs a place on the atlas."""
+    return cube.uv is None and cube.faces is None
+
+
+def shelves[Key: Hashable](
+    sizes: Mapping[Key, tuple[int, int]], taken: np.ndarray
+) -> dict[Key, tuple[int, int]] | None:
+    """Place rectangles on shelves, tallest first (ties in order), around the taken pixels.
+
+    Args:
+        sizes: ``(width, height)`` of each one.
+        taken: Pixels that are not free; the placed rectangles are added to it.
+
+    Returns:
+        The top left corner of each one, or ``None`` when they do not fit.
+    """
+    height, width = taken.shape
+    placed: dict[Key, tuple[int, int]] = {}
     x = y = shelf = 0
-    for slot, cube in loose:
-        fw, fh = footprint(cube)
+    for slot, (fw, fh) in sorted(sizes.items(), key=lambda item: -item[1][1]):
         if fw > width or fh > height:
             return None
         while True:
@@ -104,7 +118,8 @@ def pack_uvs(model: ModelSpec) -> ModelSpec:
             for u, v, fw, fh in [(*cube.uv, *footprint(cube))]
         ):
             continue
-        placed = _shelves(model, width, height)
+        loose = {slot: footprint(cube) for slot, cube in _cubes(model) if _is_loose(cube)}
+        placed = shelves(loose, _fixed_mask(model, width, height))
         if placed is None:
             continue
         parts = tuple(
@@ -141,8 +156,9 @@ def check_model(model: ModelSpec) -> None:
             boxes whose faces share pixels (outside overlay parts). The message names them.
     """
     count = sum(len(part.cubes) for part in model.parts)
-    if count > MAX_CUBES:
-        msg = f"the model has {count} boxes, more than {MAX_CUBES}: merge some of them"
+    most = MAX_IMPORTED_CUBES if model.shared_uv else MAX_CUBES
+    if count > most:
+        msg = f"the model has {count} boxes, more than {most}: merge some of them"
         raise SpecError(msg)
     problems = [problem for part in model.parts for problem in _degenerate(part)]
     if problems:
@@ -152,7 +168,7 @@ def check_model(model: ModelSpec) -> None:
         height, width = model.atlas
         msg = f"faces outside the {width}x{height} atlas: {', '.join(outside)}; fix their 'uv'"
         raise SpecError(msg)
-    overlaps = overlapping_faces(model)
+    overlaps = [] if model.shared_uv else overlapping_faces(model)
     if overlaps:
         a, b = overlaps[0]
         msg = (

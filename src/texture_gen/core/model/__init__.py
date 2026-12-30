@@ -1,6 +1,9 @@
 """Entity models (SPEC-020): box UV layout and the vanilla models. Pure (NumPy only)."""
 
-from texture_gen.core.model.bbmodel import to_bbmodel
+from texture_gen.core.model.bbmodel import to_bbmodel, with_texture
+from texture_gen.core.model.crop import crop_parts
+from texture_gen.core.model.geometry import euler_matrix, matrix_euler, part_corners
+from texture_gen.core.model.importer import ImportedModel, parse_bbmodel
 from texture_gen.core.model.pack import (
     ATLAS_SIZES,
     MAX_CUBES,
@@ -12,6 +15,7 @@ from texture_gen.core.model.pack import (
 from texture_gen.core.model.uv import (
     Rect,
     face_rects,
+    face_uv,
     outside_atlas,
     overlapping_faces,
     part_mask,
@@ -21,22 +25,36 @@ from texture_gen.core.model.uv import (
     unpainted_faces,
     uv_mask,
 )
-from texture_gen.core.model.vanilla import VanillaModel, get_model, list_models, model_info
+from texture_gen.core.model.vanilla import (
+    VanillaModel,
+    describe_model,
+    get_model,
+    list_models,
+    model_info,
+)
 
 __all__ = [
     "ATLAS_SIZES",
     "MAX_CUBES",
+    "ImportedModel",
     "Rect",
     "VanillaModel",
     "check_model",
+    "crop_parts",
+    "describe_model",
+    "euler_matrix",
     "face_rects",
+    "face_uv",
     "footprint",
     "get_model",
     "list_models",
+    "matrix_euler",
     "model_info",
     "outside_atlas",
     "overlapping_faces",
     "pack_uvs",
+    "parse_bbmodel",
+    "part_corners",
     "part_mask",
     "resolve_model",
     "sides_rect",
@@ -45,4 +63,5 @@ __all__ = [
     "to_bbmodel",
     "unpainted_faces",
     "uv_mask",
+    "with_texture",
 ]

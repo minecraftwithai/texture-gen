@@ -8,7 +8,7 @@ the textures of Minecraft Java 26.4.1 (every opaque pixel falls on a face).
 
 from dataclasses import dataclass
 
-from texture_gen.core.model.uv import face_rects, sides_rect
+from texture_gen.core.model.uv import face_rects, sides_rect, turned_faces
 from texture_gen.domain.model import (
     CubeInfo,
     CubeSpec,
@@ -153,16 +153,20 @@ def get_model(name: str) -> VanillaModel:
 
 
 def model_info(name: str) -> ModelInfo:
-    """What a model looks like on its atlas: parts, boxes and face rectangles.
+    """What a vanilla model looks like on its atlas: parts, boxes and face rectangles.
 
     Raises:
         SpecError: Unknown name.
     """
     vanilla = get_model(name)
-    model = vanilla.model
+    return describe_model(name, vanilla.model, vanilla.texture)
+
+
+def describe_model(name: str, model: ModelSpec, texture: str | None) -> ModelInfo:
+    """What a placed model looks like on its atlas: parts, boxes and face rectangles."""
     return ModelInfo(
         name=name,
-        texture=vanilla.texture,
+        texture=texture,
         width=model.atlas[1],
         height=model.atlas[0],
         parts=tuple(
@@ -174,7 +178,8 @@ def model_info(name: str) -> ModelInfo:
                         index=index,
                         size=cube.size,
                         faces=face_rects(cube),
-                        sides=sides_rect(cube),
+                        sides=sides_rect(cube) if cube.faces is None else None,
+                        turned=turned_faces(cube),
                     )
                     for index, cube in enumerate(part.cubes)
                 ),

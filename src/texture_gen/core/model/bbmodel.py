@@ -1,20 +1,21 @@
 """Export a model and its texture as a Blockbench project (``.bbmodel``, SPEC-021).
 
 The model space is already Blockbench's (SPEC-020), so no axis is converted. Every part becomes a
-group at the root of the outliner, every box a cube with Minecraft's box UV.
+group at the root of the outliner, every box a cube with Minecraft's box UV (or its own UV per
+face, when it was imported with one). An imported project is written back over the original.
 """
 
 import base64
 import uuid
 from typing import Any
 
-from texture_gen.core.model.uv import face_rects
+from texture_gen.core.model.uv import face_uv
 from texture_gen.domain.model import CubeFace, CubeSpec, ModelSpec
 
 FORMAT_VERSION = "5.0"
 MODEL_FORMAT = "modded_entity"
 _NAMESPACE = uuid.UUID("6f2b4c1e-8d4a-4b8e-9f62-1c3a7e5d2b90")
-_BB_FACES: dict[CubeFace, str] = {
+BB_FACES: dict[CubeFace, str] = {
     CubeFace.FRONT: "north",
     CubeFace.BACK: "south",
     CubeFace.RIGHT: "east",
@@ -31,24 +32,49 @@ def _uuid(*names: object) -> str:
 def _cube(name: str, cube: CubeSpec, pivot: list[float], key: str) -> dict[str, Any]:
     x, y, z = cube.origin
     w, h, d = cube.size
-    faces = {
-        _BB_FACES[face]: {"uv": [u, v, u + fw, v + fh], "texture": 0}
-        for face, (u, v, fw, fh) in face_rects(cube).items()
-    }
+    own = face_uv(cube)
+    faces: dict[str, Any] = {}
+    for face, bb_name in BB_FACES.items():
+        if face in own:
+            faces[bb_name] = {"uv": list(own[face].uv), "texture": 0}
+            if own[face].rotation:
+                faces[bb_name]["rotation"] = own[face].rotation
+        else:
+            faces[bb_name] = {"uv": [0, 0, 0, 0], "texture": 0 if cube.faces is None else None}
     return {
         "name": name,
         "type": "cube",
         "uuid": key,
-        "box_uv": True,
+        "box_uv": cube.faces is None,
         "from": [x, y, z],
         "to": [x + w, y + h, z + d],
         "origin": pivot,
         "rotation": [0, 0, 0],
-        "uv_offset": list(cube.layout),
+        "uv_offset": [0, 0] if cube.faces is not None else list(cube.layout),
         "mirror_uv": cube.mirror,
         "inflate": cube.inflate,
         "faces": faces,
     }
+
+
+def _data_url(png: bytes) -> str:
+    return "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+
+
+def with_texture(project: dict[str, Any], index: int, png: bytes) -> dict[str, Any]:
+    """An imported project with one of its textures painted again; everything else is kept.
+
+    Args:
+        project: The JSON of the original ``.bbmodel``.
+        index: Which of its textures.
+        png: The new texture, of the same size.
+    """
+    textures = list(project.get("textures") or [{"name": "texture.png", "id": "0"}])
+    painted = {**textures[index], "source": _data_url(png)}
+    for stale in ("layers", "layers_enabled", "relative_path", "path", "saved"):
+        painted.pop(stale, None)  # they would bring the old pixels back
+    textures[index] = painted
+    return {**project, "textures": textures}
 
 
 def to_bbmodel(model: ModelSpec, texture_png: bytes, name: str) -> dict[str, Any]:
@@ -86,7 +112,7 @@ def to_bbmodel(model: ModelSpec, texture_png: bytes, name: str) -> dict[str, Any
                 "children": children,
             }
         )
-    source = "data:image/png;base64," + base64.b64encode(texture_png).decode("ascii")
+    source = _data_url(texture_png)
     return {
         "meta": {"format_version": FORMAT_VERSION, "model_format": MODEL_FORMAT, "box_uv": True},
         "name": name,

@@ -36,23 +36,25 @@ def _key_for(color: Color, wanted: str, legend: dict[str, LegendValue]) -> str:
 
 
 def _grid_layer(
-    layer: LayerSpec, sprite: Sprite, legend: dict[str, LegendValue], size: int
+    layer: LayerSpec, sprite: Sprite, legend: dict[str, LegendValue], canvas: tuple[int, int]
 ) -> LayerSpec:
     shape = layer.shape
     assert isinstance(shape, SpriteShape)
     cells = edited_cells(sprite, shape)
     height, width = cells.shape
-    if layer.part is None and max(height, width) > size:
+    down, across = canvas
+    if layer.part is None and (height > down or width > across):
         msg = (
-            f"the sprite {sprite.name!r} is {width}x{height}, larger than the {size}x{size} "
-            f"texture: take a 'box' of it, import it again with pixels={size}, or use a larger size"
+            f"the sprite {sprite.name!r} is {width}x{height}, larger than the {across}x{down} "
+            f"texture: take a 'box' of it, import it again with pixels={min(canvas)}, or use a "
+            "larger size"
         )
         raise SpecError(msg)
     colors = _sprite_colors(sprite, shape)
     used = [str(c) for c in dict.fromkeys(cells.reshape(-1).tolist()) if c != EMPTY_CELL]
     keys = {char: _key_for(colors[char], char, legend) for char in sorted(used)}
     rows = tuple("".join(keys.get(str(c), EMPTY_CELL) for c in row) for row in cells)
-    center = (0, 0) if layer.part is not None else ((size - width) // 2, (size - height) // 2)
+    center = (0, 0) if layer.part is not None else ((across - width) // 2, (down - height) // 2)
     grid = Grid(
         rows=rows,
         x=center[0] if shape.x is None else shape.x,
@@ -61,12 +63,12 @@ def _grid_layer(
     return layer.model_copy(update={"shape": grid})
 
 
-def expand_sprites(compose: ComposeSpec, size: int, load: LoadSprite) -> ComposeSpec:
+def expand_sprites(compose: ComposeSpec, canvas: tuple[int, int], load: LoadSprite) -> ComposeSpec:
     """Turn every ``sprite`` layer into a ``grid`` with the same pixels and add its colors.
 
     Args:
         compose: The spec as written.
-        size: Side of the canvas, to center sprites without a position.
+        canvas: Its ``(height, width)``, to center sprites without a position.
         load: Gives a sprite by name.
 
     Returns:
@@ -86,7 +88,7 @@ def expand_sprites(compose: ComposeSpec, size: int, load: LoadSprite) -> Compose
                 out.append(layer)
                 continue
             try:
-                out.append(_grid_layer(layer, load(layer.shape.name), legend, size))
+                out.append(_grid_layer(layer, load(layer.shape.name), legend, canvas))
             except SpecError as exc:
                 msg = f"{where}[{index}]: {exc}"
                 raise SpecError(msg) from exc

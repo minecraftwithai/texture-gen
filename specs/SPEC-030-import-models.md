@@ -1,6 +1,6 @@
 # SPEC-030 — Abrir modelos do Blockbench
 
-- **Status:** Todo
+- **Status:** Review
 - **Fase:** 3
 - **Depende de:** SPEC-021, SPEC-025, SPEC-026
 - **Pacotes afetados:** `src/texture_gen/domain/model.py`, `src/texture_gen/core/model/` (`uv.py`, `importer.py`,
@@ -31,7 +31,8 @@ class CubeSpec:
     faces: dict[CubeFace, FaceUV] | None = None          # UV por face; null: UV em caixa
 
 class ModelSpec:
-    source: Path | None = None                           # cópia do .bbmodel de origem
+    shared_uv: bool = False                              # caixas podem mostrar os mesmos pixels
+    source: ModelSource | None = None                    # cópia do .bbmodel de origem e qual textura
 
 class TextureService:
     def import_model(self, path: Path, name: str, parts: tuple[str, ...] = (),
@@ -53,15 +54,18 @@ class TextureService:
 - Um modelo importado não passa pela regra de "caixas que dividem pixels": modelos prontos reaproveitam pedaços da textura.
 
 ## Critérios de aceite
-- [ ] CA1 Um `.bbmodel` feito pela ferramenta, importado e gerado de novo sem mudança, dá a mesma textura e a mesma prévia.
-- [ ] CA2 Grupos dentro de grupos com rotação dão os mesmos pontos 3D do Blockbench (conta feita à parte no teste).
-- [ ] CA3 UV por face, com e sem espelho, mostra cada face no lugar certo.
-- [ ] CA4 Animações, grupos e nomes do arquivo original continuam no arquivo de saída.
-- [ ] CA5 `parts: ["club"]` do ogro dá só a clava, com uma textura menor e a mesma aparência.
-- [ ] CA6 Arquivo que não é `.bbmodel`, sem caixas ou com parte desconhecida dá erro claro.
+- [x] CA1 Um `.bbmodel` feito pela ferramenta, importado e gerado de novo sem mudança, dá a mesma textura e a mesma prévia.
+- [x] CA2 Grupos dentro de grupos com rotação dão os mesmos pontos 3D do Blockbench (conta feita à parte no teste).
+- [x] CA3 UV por face, com e sem espelho, mostra cada face no lugar certo.
+- [x] CA4 Animações, grupos e nomes do arquivo original continuam no arquivo de saída.
+- [x] CA5 `parts: ["club"]` do ogro dá só a clava, com uma textura menor e a mesma aparência.
+- [x] CA6 Arquivo que não é `.bbmodel`, sem caixas ou com parte desconhecida dá erro claro.
 
 ## Testes
 Unit (transformações, UV, nomes), integração (ida e volta) e um `.bbmodel` de teste gerado por código.
 
 ## Notas
 - O formato foi conferido em projetos salvos pelo Blockbench 5 (`meta.format_version` 5.0) e no formato 4 (sem `groups`).
+- 2026-12-30: caixa com tamanho em frações, textura maior que a do projeto ou faces apagadas não cabe na UV em caixa: vira UV por
+  face, com o mesmo desenho.
+- 2026-12-30: ida e volta conferida com o ogro (21 partes) e com ele animado (9 animações): textura, prévia e arquivo iguais.

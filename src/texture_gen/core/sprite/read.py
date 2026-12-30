@@ -110,7 +110,7 @@ def _without_specks(visible: Mask) -> Mask:
     return np.asarray(large[labels]) if large.any() else visible
 
 
-def _fewer_colors(img: RGBAImage, colors: int) -> RGBAImage:
+def fewer_colors(img: RGBAImage, colors: int) -> RGBAImage:
     """``img`` with at most ``colors`` colors; as it is when it already has so few."""
     if len(np.unique(img[img[..., 3] > 0], axis=0)) <= colors:
         return img
@@ -212,5 +212,5 @@ def read_drawings(
                 f"{MAX_SPRITE_SIDE}: pass a smaller 'pixels', or crop the image"
             )
             raise ReferenceImageError(msg)
-        found.append(ReadDrawing(source, _fewer_colors(small, limit)))
+        found.append(ReadDrawing(source, fewer_colors(small, limit)))
     return found

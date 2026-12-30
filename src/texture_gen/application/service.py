@@ -20,13 +20,32 @@ from texture_gen.application.ports import Exporter
 from texture_gen.core.animation import is_still
 from texture_gen.core.color.presets import get_preset, list_presets
 from texture_gen.core.compose import vanilla_patterns
-from texture_gen.core.model import list_models, model_info, resolve_model, to_bbmodel
+from texture_gen.core.model import (
+    crop_parts,
+    describe_model,
+    list_models,
+    model_info,
+    parse_bbmodel,
+    part_corners,
+    resolve_model,
+    to_bbmodel,
+    with_texture,
+)
 from texture_gen.core.patch import apply_patch
 from texture_gen.core.preprocess import list_removers, prepare_reference, register_remover
-from texture_gen.core.preview import block_sheet, entity_sheet, gif_frames, item_sheet
+from texture_gen.core.preview import (
+    block_sheet,
+    compose_sheet,
+    entity_panels,
+    entity_sheet,
+    gif_frames,
+    item_sheet,
+)
+from texture_gen.core.preview.model3d import model_views
 from texture_gen.core.reference import analysis_sheet, cluster_colors
 from texture_gen.core.sprite import (
     expand_sprites,
+    fewer_colors,
     import_sheet,
     read_drawings,
     sprite_from_pixels,
@@ -37,13 +56,13 @@ from texture_gen.domain.animation import Animation, frame_compose
 from texture_gen.domain.catalog import PaletteInfo
 from texture_gen.domain.color import SNAKE_CASE
 from texture_gen.domain.export import ExportResult
-from texture_gen.domain.model import ModelInfo
+from texture_gen.domain.model import ModelImport, ModelInfo, ModelSource, ModelSpec, Vec3
 from texture_gen.domain.patch import PixelEdit
 from texture_gen.domain.reference import ReferenceAnalysis, ReferenceColor
-from texture_gen.domain.report import Report, TextureResult
+from texture_gen.domain.report import Issue, Report, TextureResult
 from texture_gen.domain.spec import ExportSpec, ReferenceSpec, TextureSpec
-from texture_gen.domain.sprite import MAX_SPRITE_SIDE, Sprite, SpriteImport
-from texture_gen.domain.types import Face, Mode, RGBAImage, TextureKind
+from texture_gen.domain.sprite import MAX_SPRITE_COLORS, MAX_SPRITE_SIDE, Sprite, SpriteImport
+from texture_gen.domain.types import Face, Mode, RGBAImage, Severity, TextureKind
 from texture_gen.domain.vanilla import (
     ENTITY_PREFIX,
     VanillaDownload,
@@ -74,6 +93,9 @@ VANILLA_PREVIEWS = "_vanilla"
 """Subfolder of the work dir with the previews of vanilla textures."""
 SPRITES = "_sprites"
 """Subfolder of the work dir with the imported drawings (SPEC-025)."""
+MODELS = "_models"
+"""Subfolder of the work dir with the imported Blockbench models (SPEC-030)."""
+MAX_PROJECT_BYTES = 64 * 1024 * 1024
 REFERENCE_PREVIEWS = "_reference"
 """Subfolder of the work dir with the reference analysis sheets (SPEC-019)."""
 
@@ -102,6 +124,71 @@ def _finished(ctx: PipelineContext) -> tuple[Report, RGBAImage]:
         msg = "the pipeline ended without a report or a preview"
         raise GenerationError(msg)
     return ctx.report, ctx.preview
+
+
+def _read_project(path: Path) -> object:
+    """The JSON of a Blockbench project.
+
+    Raises:
+        SpecError: No such file, too large, or not JSON.
+    """
+    if not path.is_file():
+        msg = f"model not found: {path}. Pass the path of a .bbmodel saved by Blockbench"
+        raise SpecError(msg)
+    if path.stat().st_size > MAX_PROJECT_BYTES:
+        msg = f"{path} is larger than {MAX_PROJECT_BYTES // 1024 // 1024} MB"
+        raise SpecError(msg)
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        msg = f"{path} is not a Blockbench project (.bbmodel): it is not JSON"
+        raise SpecError(msg) from exc
+
+
+def _painted_project(model: ModelSpec, texture: bytes) -> dict[str, Any] | None:
+    """The project a model came from, painted again; ``None`` when there is none (any more)."""
+    if model.source is None or not model.source.path.is_file():
+        return None
+    data = _read_project(model.source.path)
+    count = len(data.get("textures") or [0]) if isinstance(data, dict) else 0
+    if not isinstance(data, dict) or model.source.texture >= count:
+        return None
+    return with_texture(data, model.source.texture, texture)
+
+
+def _source_missing(path: Path) -> Issue:
+    return Issue(
+        severity=Severity.WARNING,
+        code="MODEL_SOURCE_MISSING",
+        message=f"{path} is gone: the .bbmodel was built again, without its animations",
+        hint="Call import_model again with the original file",
+    )
+
+
+def _with_issue(report: Report, issue: Issue) -> Report:
+    order = list(Severity)[::-1]
+    issues = sorted((*report.issues, issue), key=lambda item: order.index(item.severity))
+    return report.model_copy(update={"issues": tuple(issues)})
+
+
+def _model_sheet(model: ModelSpec, atlas: RGBAImage | None) -> RGBAImage:
+    """The atlas and the model in 3D (in gray, when it has no texture yet)."""
+    if atlas is None:
+        atlas = np.full((*model.atlas, 4), (160, 160, 168, 255), dtype=np.uint8)
+    return compose_sheet([*entity_panels(atlas), model_views(atlas, model)])
+
+
+def _part_bounds(model: ModelSpec) -> dict[str, tuple[Vec3, Vec3]]:
+    """Lowest and highest corner of every part, turned as it stands."""
+    bounds = {}
+    for part in model.parts:
+        corners = part_corners(part)
+        low, high = np.round(corners.min(axis=0), 1), np.round(corners.max(axis=0), 1)
+        bounds[part.name] = (
+            (float(low[0]), float(low[1]), float(low[2])),
+            (float(high[0]), float(high[1]), float(high[2])),
+        )
+    return bounds
 
 
 class TextureService:
@@ -247,9 +334,100 @@ class TextureService:
         """
         return validate(_read_texture(Path(texture)), ValidationContext(kind=kind))
 
-    def models(self) -> list[ModelInfo]:
-        """The entity models a compose spec can paint (SPEC-020), with their face rectangles."""
-        return [model_info(name) for name in list_models()]
+    def models(self, name: str | None = None) -> list[ModelInfo]:
+        """The models a compose spec can paint, with their face rectangles.
+
+        Args:
+            name: Only this one; by default the vanilla ones and the imported ones.
+
+        Raises:
+            SpecError: No model has that name.
+        """
+        if name is not None:
+            return [self._model_info(name)]
+        return [self._model_info(known) for known in (*list_models(), *self._imported_models())]
+
+    def import_model(
+        self, path: Path, name: str, parts: tuple[str, ...] = (), texture: str | None = None
+    ) -> ModelImport:
+        """Open a Blockbench project to paint it, change it or take parts of it (SPEC-030).
+
+        The model is saved in ``<workdir>/_models/`` and its texture as a sprite of the same name.
+
+        Args:
+            path: The ``.bbmodel``.
+            name: Name for ``compose.model`` and for the ``sprite`` with the texture, snake_case.
+            parts: Only these parts, with a smaller texture. Empty: the whole model.
+            texture: Which texture to paint, when the project has several.
+
+        Returns:
+            The parts, what was left out and a sheet with the atlas and the model in 3D.
+
+        Raises:
+            SpecError: Not a readable project, a taken name, or an unknown part or texture.
+        """
+        if re.fullmatch(SNAKE_CASE, name) is None or name in list_models():
+            msg = f"name must be snake_case and not one of the game's models, got {name!r}"
+            raise SpecError(msg)
+        data = _read_project(Path(path))
+        found = parse_bbmodel(data, texture)
+        folder, notes = self._workdir / MODELS, list(found.notes)
+        copy = (folder / f"{name}.bbmodel").absolute()
+        model, atlas = found.model, found.atlas
+        folder.mkdir(parents=True, exist_ok=True)
+        if parts:
+            model, atlas = crop_parts(model, atlas, parts)
+            copy.unlink(missing_ok=True)
+        else:
+            source = ModelSource(path=copy, texture=found.texture_index)
+            model = model.model_copy(update={"source": source})
+            _write_text(copy, json.dumps(data))
+        sprite = self._save_texture(name, atlas, notes)
+        _write_text(folder / f"{name}.json", model.model_dump_json(indent=2) + "\n")
+        preview = folder / f"{name}_preview.png"
+        save_png(_model_sheet(model, atlas), preview)
+        return ModelImport(
+            model=describe_model(name, model, sprite),
+            bounds=_part_bounds(model),
+            animations=() if parts else found.animations,
+            notes=tuple(notes),
+            preview_path=preview,
+        )
+
+    def _save_texture(self, name: str, atlas: RGBAImage | None, notes: list[str]) -> str | None:
+        """Save the texture of a model as the sprite ``name``; ``None`` when it has none."""
+        path = self._workdir / SPRITES / f"{name}.json"
+        if atlas is None or not (atlas[..., 3] > 0).any():
+            path.unlink(missing_ok=True)
+            return None
+        simple = fewer_colors(atlas, MAX_SPRITE_COLORS)
+        if simple is not atlas:
+            notes.append(f"the texture had too many colors: reduced to {MAX_SPRITE_COLORS}")
+        sprite = sprite_from_pixels(name, simple)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _write_text(path, sprite.model_dump_json(indent=2) + "\n")
+        return name
+
+    def _imported_models(self) -> list[str]:
+        return sorted(path.stem for path in (self._workdir / MODELS).glob("*.json"))
+
+    def _imported_model(self, name: str) -> ModelSpec:
+        known = self._imported_models()
+        if name not in known:
+            imported = f", or an imported one: {', '.join(known)}" if known else ""
+            msg = (
+                f"unknown model {name!r}: use one of {', '.join(list_models())}{imported}. "
+                "import_model opens a .bbmodel"
+            )
+            raise SpecError(msg)
+        text = (self._workdir / MODELS / f"{name}.json").read_text(encoding="utf-8")
+        return ModelSpec.model_validate_json(text)
+
+    def _model_info(self, name: str) -> ModelInfo:
+        if name in list_models():
+            return model_info(name)
+        painted = (self._workdir / SPRITES / f"{name}.json").is_file()
+        return describe_model(name, self._imported_model(name), name if painted else None)
 
     def analyze_reference(
         self, image: Path, colors: int = 6, kind: TextureKind = TextureKind.ITEM
@@ -425,9 +603,18 @@ class TextureService:
     # ------------------------------------------------------------------ helpers
 
     def _expand(self, spec: TextureSpec) -> TextureSpec:
-        """Replace the ``sprite`` layers by grids: the saved spec stands on its own (SPEC-025)."""
+        """Replace the names of sprites and models by what they are: the saved spec stands alone."""
         if spec.compose is None:
             return spec
+        canvas = (spec.size, spec.size)
+        model = spec.compose.model
+        if isinstance(model, str) and model not in list_models():
+            model = self._imported_model(model)
+            own = spec.compose.model_copy(update={"model": model})
+            spec = spec.model_copy(update={"compose": own})
+        if model is not None:
+            canvas = resolve_model(model).atlas
+        assert spec.compose is not None
         version = spec.compose.version
 
         def load(name: str) -> Sprite:
@@ -435,14 +622,14 @@ class TextureService:
                 return self._saved_sprite(name)
             return sprite_from_pixels(name, self._vanilla.read_texture(name, version))
 
-        compose = expand_sprites(spec.compose, spec.size, load)
+        compose = expand_sprites(spec.compose, canvas, load)
         animation = spec.animation
         if isinstance(animation, Animation):
             frames = []
             for frame in animation.frames:  # each one may add colors to the shared legend
                 own = expand_sprites(
                     frame_compose(compose, frame.model_copy(update={"replace": False})),
-                    spec.size,
+                    canvas,
                     load,
                 )
                 compose = compose.model_copy(update={"legend": own.legend})
@@ -538,14 +725,19 @@ class TextureService:
             save_png(ctx.emissive, files.emissive)
             written = (*written, files.emissive)
         save_png(preview, files.preview)
-        _write_text(files.report, report.to_json() + "\n")
-        _write_text(files.spec, spec_json(spec))
         model_path = None
         if spec.compose is not None and spec.compose.model is not None:
             texture = files.faces(spec)[Face.ALL].read_bytes()
-            project = to_bbmodel(resolve_model(spec.compose.model), texture, spec.name)
+            model = resolve_model(spec.compose.model)
+            project = _painted_project(model, texture)
+            if project is None:
+                project = to_bbmodel(model, texture, spec.name)
+                if model.source is not None:
+                    report = _with_issue(report, _source_missing(model.source.path))
             _write_text(files.bbmodel, json.dumps(project, sort_keys=True, indent=2) + "\n")
             model_path = files.bbmodel
+        _write_text(files.report, report.to_json() + "\n")
+        _write_text(files.spec, spec_json(spec))
         return TextureResult(
             texture_paths=written,
             preview_paths=(files.preview,),

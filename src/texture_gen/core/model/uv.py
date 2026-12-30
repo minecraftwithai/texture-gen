@@ -7,21 +7,90 @@ For a box of size ``(w, h, d)`` laid out at ``(u, v)``::
     right  front  left   back        v+d .. v+d+h
 
 ``mirror`` swaps the right and left rectangles (and the texture is shown mirrored).
+
+Imported models may give each face its own piece of the atlas instead (SPEC-030).
 """
+
+import math
 
 import numpy as np
 from numpy.typing import NDArray
 
-from texture_gen.domain.model import CubeFace, CubeSpec, ModelSpec, PartFace, PartSpec
+from texture_gen.domain.model import (
+    CubeFace,
+    CubeSpec,
+    FaceUV,
+    ModelSpec,
+    PartFace,
+    PartSpec,
+)
 
 type Rect = tuple[int, int, int, int]
 """``(u, v, width, height)`` on the atlas."""
 type Mask = NDArray[np.bool_]
 
 
+_SIDES = (CubeFace.RIGHT, CubeFace.FRONT, CubeFace.LEFT, CubeFace.BACK)
+
+
+def _bounds(face: FaceUV) -> Rect:
+    """The whole pixels a face touches, whatever way it is turned."""
+    u0, v0, u1, v1 = face.uv
+    left, top = math.floor(min(u0, u1) + 1e-6), math.floor(min(v0, v1) + 1e-6)
+    right, bottom = math.ceil(max(u0, u1) - 1e-6), math.ceil(max(v0, v1) - 1e-6)
+    return left, top, max(right - left, 1), max(bottom - top, 1)
+
+
+def face_uv(cube: CubeSpec) -> dict[CubeFace, FaceUV]:
+    """What every visible face shows, in the orientation of Blockbench and of the game's models.
+
+    Seen from outside, ``u`` grows to the right and ``v`` down on the sides; on the top and the
+    bottom ``u`` grows with x, and ``v`` with z on the top and against it on the bottom.
+    """
+    if cube.faces is not None:
+        return dict(cube.faces)
+    w, h, d = cube.uv_size
+    u, v = cube.layout
+    corners = {
+        CubeFace.RIGHT: (0, d, d, d + h),
+        CubeFace.FRONT: (d, d, d + w, d + h),
+        CubeFace.LEFT: (d + w, d, 2 * d + w, d + h),
+        CubeFace.BACK: (2 * d + w, d, 2 * d + 2 * w, d + h),
+        CubeFace.TOP: (d + w, d, d, 0),
+        CubeFace.BOTTOM: (d + 2 * w, 0, d + w, d),
+    }
+    if cube.mirror:
+        corners = {face: (u1, v0, u0, v1) for face, (u0, v0, u1, v1) in corners.items()}
+        right, left = CubeFace.RIGHT, CubeFace.LEFT
+        corners[right], corners[left] = corners[left], corners[right]
+    return {
+        face: FaceUV(uv=(u + u0, v + v0, u + u1, v + v1))
+        for face, (u0, v0, u1, v1) in corners.items()
+        if u0 != u1 and v0 != v1
+    }
+
+
+def turned_faces(cube: CubeSpec) -> dict[CubeFace, str]:
+    """Faces that do not show their rectangle upright, and how they show it."""
+    if cube.faces is None:
+        return {}
+    out = {}
+    for face, own in cube.faces.items():
+        u0, v0, u1, v1 = own.uv
+        flat = (CubeFace.TOP, CubeFace.BOTTOM)  # the box layout shows these two with u to the left
+        how = ["flipped x"] if (u0 > u1) is not (face in flat) else []
+        how += ["flipped y"] if (v0 > v1) is not (face is CubeFace.TOP) else []
+        how += [f"rotated {own.rotation}"] if own.rotation else []
+        if how:
+            out[face] = ", ".join(how)
+    return out
+
+
 def face_rects(cube: CubeSpec) -> dict[CubeFace, Rect]:
-    """The atlas rectangle of every face of ``cube`` (zero-sized faces included)."""
-    w, h, d = cube.size
+    """The atlas rectangle of every face of ``cube`` (zero-sized faces of a layout included)."""
+    if cube.faces is not None:
+        return {face: _bounds(own) for face, own in cube.faces.items()}
+    w, h, d = cube.uv_size
     u, v = cube.layout
     right: Rect = (u, v + d, d, h)
     left: Rect = (u + d + w, v + d, d, h)
@@ -39,19 +108,22 @@ def face_rects(cube: CubeSpec) -> dict[CubeFace, Rect]:
 
 def sides_rect(cube: CubeSpec) -> Rect:
     """The four sides as one strip (right, front, left, back), as laid out on the atlas."""
-    w, h, d = cube.size
+    w, h, d = cube.uv_size
     u, v = cube.layout
     return (u, v + d, 2 * d + 2 * w, h)
 
 
 def target_rects(cube: CubeSpec, face: PartFace) -> list[Rect]:
     """Rectangles a compose layer paints on ``cube`` for ``face`` (empty faces left out)."""
-    if face is PartFace.SIDES:
+    own = face_rects(cube)
+    if face is PartFace.SIDES and cube.faces is None:
         rects = [sides_rect(cube)]
+    elif face is PartFace.SIDES:
+        rects = [own[side] for side in _SIDES if side in own]
     elif face is PartFace.ALL:
-        rects = list(face_rects(cube).values())
+        rects = list(own.values())
     else:
-        rects = [face_rects(cube)[CubeFace(face.value)]]
+        rects = [own[side] for side in own if side == face.value]
     return [rect for rect in rects if rect[2] > 0 and rect[3] > 0]
 
 
@@ -84,7 +156,7 @@ def outside_atlas(model: ModelSpec) -> list[str]:
     for part in model.parts:
         for index, cube in enumerate(part.cubes):
             for face, (u, v, w, h) in face_rects(cube).items():
-                if w and h and (u + w > width or v + h > height):
+                if w and h and (min(u, v) < 0 or u + w > width or v + h > height):
                     bad.append(f"{part.name}[{index}].{face}")
     return bad
 

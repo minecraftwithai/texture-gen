@@ -113,6 +113,14 @@ A layer: `{"shape": {"type": "sprite", "name": "ogre_club", "straighten": true}}
 - Small corrections: a `grid` on top, or `patch_texture`. Cut with `"erase": true`.
 - More than 16 pixels: `size` 32. Never squeeze it into 16; that is a different drawing.
 
+### A ready-made 3D model: `import_model`
+
+The user has a `.bbmodel` (theirs, or one you made before)? Open it with `import_model`; never
+describe its boxes again. Then `"kind": "entity"` with `"model": "<name>"`, and as the first layer
+`{"shape": {"type": "sprite", "name": "<name>"}}`, which is its texture as it is. Paint on top with
+`part` and `face` layers (`list_models` with that name gives the rectangles). The `.bbmodel` that
+comes out keeps the groups and animations. `parts: ["club"]` takes only what the mob holds.
+
 ### Things that move: `animation`
 
 Items and blocks only (a mob moves with its model). The still drawing must be good first: animate

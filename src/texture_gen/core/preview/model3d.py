@@ -12,9 +12,10 @@ import math
 import numpy as np
 from numpy.typing import NDArray
 
-from texture_gen.core.model.uv import face_rects
+from texture_gen.core.model.geometry import euler_matrix
+from texture_gen.core.model.uv import face_rects, face_uv
 from texture_gen.core.preview.sheet import Panel
-from texture_gen.domain.model import CubeFace, CubeSpec, ModelSpec, PartSpec
+from texture_gen.domain.model import CubeFace, CubeSpec, FaceUV, ModelSpec, PartSpec
 from texture_gen.domain.types import RGBAImage
 
 type Points = NDArray[np.float64]
@@ -46,9 +47,9 @@ def _face_points(cube: CubeSpec, face: CubeFace, s: Points, t: Points) -> Points
     grow = cube.inflate
     x0, y0, z0 = (c - grow for c in cube.origin)
     x1, y1, z1 = cube.origin[0] + w + grow, cube.origin[1] + h + grow, cube.origin[2] + d + grow
-    sx = (x1 - x0) / max(w, 1)
-    sy = (y1 - y0) / max(h, 1)
-    sz = (z1 - z0) / max(d, 1)
+    sx = (x1 - x0) / (w or 1)
+    sy = (y1 - y0) / (h or 1)
+    sz = (z1 - z0) / (d or 1)
     match face:
         case CubeFace.FRONT:
             pts = (x1 - s * sx, y1 - t * sy, np.full_like(s, z0))
@@ -75,20 +76,40 @@ def lit(texels: NDArray[np.uint8], light: float) -> NDArray[np.uint8]:
     return out
 
 
-def _rotation(degrees: tuple[float, float, float]) -> Points:
-    rx, ry, rz = (math.radians(a) for a in degrees)
-    cx, sx, cy, sy, cz, sz = (
-        math.cos(rx),
-        math.sin(rx),
-        math.cos(ry),
-        math.sin(ry),
-        math.cos(rz),
-        math.sin(rz),
+def _face_size(cube: CubeSpec, face: CubeFace) -> tuple[float, float]:
+    w, h, d = cube.size
+    if face in (CubeFace.TOP, CubeFace.BOTTOM):
+        return w, d
+    return (d if face in (CubeFace.LEFT, CubeFace.RIGHT) else w), h
+
+
+def _piece_samples(
+    atlas: RGBAImage, cube: CubeSpec, face: CubeFace, piece: FaceUV, density: int
+) -> tuple[Points, NDArray[np.uint8]]:
+    """Points and texels of a face that shows its own piece of the atlas (SPEC-030)."""
+    height, width = atlas.shape[:2]
+    across, down = _face_size(cube, face)
+    if across == 0 or down == 0:
+        return np.zeros((0, 3)), np.zeros((0, 4), dtype=np.uint8)
+    u0, v0, u1, v1 = piece.uv
+    columns = math.ceil(max(across, 1.0) * density)
+    rows = math.ceil(max(down, 1.0) * density)
+    a, b = np.meshgrid((np.arange(columns) + 0.5) / columns, (np.arange(rows) + 0.5) / rows)
+    pts = _face_points(
+        cube.model_copy(update={"mirror": False}), face, a.ravel() * across, b.ravel() * down
     )
-    mx = np.array([[1, 0, 0], [0, cx, -sx], [0, sx, cx]])
-    my = np.array([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]])
-    mz = np.array([[cz, -sz, 0], [sz, cz, 0], [0, 0, 1]])
-    return np.asarray(mz @ my @ mx, dtype=np.float64)
+    # From the corner the points start at to the one where Blockbench starts the piece.
+    if face in (CubeFace.TOP, CubeFace.BOTTOM):
+        a = 1.0 - a
+    if face is CubeFace.TOP:
+        b = 1.0 - b
+    for _ in range(piece.rotation // 90):
+        a, b = b, 1.0 - a
+    cols = np.clip(np.floor(u0 + a * (u1 - u0)).astype(int), 0, width - 1)
+    lines = np.clip(np.floor(v0 + b * (v1 - v0)).astype(int), 0, height - 1)
+    texels = atlas[lines, cols].reshape(-1, 4)
+    keep = texels[:, 3] > 0
+    return pts[keep], texels[keep]
 
 
 def _part_samples(
@@ -98,6 +119,12 @@ def _part_samples(
     points, colors = [], []
     height, width = atlas.shape[:2]
     for cube in part.cubes:
+        if cube.faces is not None or cube.uv_size != cube.size:
+            for face, piece in face_uv(cube).items():
+                pts, texels = _piece_samples(atlas, cube, face, piece, density)
+                points.append(pts)
+                colors.append(lit(texels, FACE_LIGHT[face]))
+            continue
         # Rects as laid out without mirror; _face_points then reflects x for mirrored boxes.
         plain = cube.model_copy(update={"mirror": False})
         for face, (u, v, w, h) in face_rects(plain).items():
@@ -117,7 +144,7 @@ def _part_samples(
         return np.zeros((0, 3)), np.zeros((0, 4), dtype=np.uint8)
     pts = np.concatenate(points)
     pivot = np.array(part.pivot)
-    pts = (pts - pivot) @ _rotation(part.rotation).T + pivot
+    pts = (pts - pivot) @ euler_matrix(part.rotation).T + pivot
     return pts, np.concatenate(colors)
 
 

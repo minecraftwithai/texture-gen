@@ -4,10 +4,19 @@ Coordinates follow Blockbench: one unit is one texture pixel, y goes up with the
 ``y = 0``, the mob looks towards ``-z`` and ``+x`` is the mob's right side.
 """
 
+import math
 from enum import StrEnum
-from typing import Self
+from pathlib import Path
+from typing import Annotated, Literal, Self
 
-from pydantic import Field, NonNegativeInt, PositiveInt, model_validator
+from pydantic import (
+    AfterValidator,
+    Field,
+    NonNegativeFloat,
+    NonNegativeInt,
+    PositiveInt,
+    model_validator,
+)
 
 from texture_gen.domain.base import DomainModel
 from texture_gen.domain.color import SNAKE_CASE
@@ -16,7 +25,11 @@ from texture_gen.errors import SpecError
 
 # Plain aliases (not ``type``): they stay inline in the JSON Schema, without undocumented $defs.
 Vec3 = tuple[float, float, float]
-Size3 = tuple[NonNegativeInt, NonNegativeInt, NonNegativeInt]
+Length = Annotated[
+    NonNegativeInt | NonNegativeFloat,
+    AfterValidator(lambda value: int(value) if float(value).is_integer() else value),
+]
+Size3 = tuple[Length, Length, Length]
 UV = tuple[NonNegativeInt, NonNegativeInt]
 
 
@@ -44,11 +57,37 @@ class PartFace(StrEnum):
     ALL = "all"
 
 
+class FaceUV(DomainModel):
+    """The piece of the atlas one face of a box shows (SPEC-030)."""
+
+    uv: tuple[float, float, float, float] = Field(
+        description=(
+            "Corners [u0, v0, u1, v1] on the atlas, as Blockbench writes them: u0 > u1 shows the "
+            "piece turned over left-right, v0 > v1 top-bottom."
+        )
+    )
+    rotation: Literal[0, 90, 180, 270] = Field(
+        default=0, description="Clockwise turn of the piece on the face."
+    )
+
+
 class CubeSpec(DomainModel):
-    """One box of a part, with Minecraft's box UV layout."""
+    """One box of a part, with Minecraft's box UV layout (or one piece of the atlas per face)."""
 
     origin: Vec3 = Field(description="Minimum corner (x, y, z) of the box, in pixels.")
-    size: Size3 = Field(description="Width (x), height (y) and depth (z) of the box, in pixels.")
+    size: Size3 = Field(
+        description=(
+            "Width (x), height (y) and depth (z) of the box, in pixels. Prefer whole numbers: the "
+            "texture of a side with a fraction rounds down."
+        )
+    )
+    faces: dict[CubeFace, FaceUV] | None = Field(
+        default=None,
+        description=(
+            "Imported models only: the piece of the atlas each face shows; a face left out is "
+            "not drawn. Null: the box layout at 'uv'."
+        ),
+    )
     uv: UV | None = Field(
         default=None,
         description=(
@@ -62,6 +101,19 @@ class CubeSpec(DomainModel):
     inflate: float = Field(
         default=0.0, ge=0.0, description="Grow the box by this much on every side (texture kept)."
     )
+
+    @model_validator(mode="after")
+    def _one_kind_of_uv(self) -> Self:
+        if self.faces is not None and self.uv is not None:
+            msg = "a box takes 'uv' (box layout) or 'faces' (one piece per face), not both"
+            raise ValueError(msg)
+        return self
+
+    @property
+    def uv_size(self) -> tuple[int, int, int]:
+        """Width, height and depth in texture pixels: whole, and at least 1 unless the side is 0."""
+        w, h, d = (0 if side == 0 else max(1, math.floor(side + 1e-6)) for side in self.size)
+        return w, h, d
 
     @property
     def layout(self) -> tuple[int, int]:
@@ -91,6 +143,13 @@ class PartSpec(DomainModel):
     )
 
 
+class ModelSource(DomainModel):
+    """The Blockbench project a model was imported from (SPEC-030)."""
+
+    path: Path = Field(description="Copy of the .bbmodel; its groups and animations are kept.")
+    texture: int = Field(default=0, ge=0, description="Index of its texture that is painted.")
+
+
 class ModelSpec(DomainModel):
     """A model: its parts and the size of the texture atlas they are mapped to."""
 
@@ -105,6 +164,13 @@ class ModelSpec(DomainModel):
         description="Atlas height in pixels. Null: the smallest that fits.",
     )
     parts: tuple[PartSpec, ...] = Field(min_length=1, description="The parts of the model.")
+    shared_uv: bool = Field(
+        default=False,
+        description="Boxes may show the same pixels of the atlas (common in ready-made models).",
+    )
+    source: ModelSource | None = Field(
+        default=None, description="Set by import_model: the project the result is written over."
+    )
 
     @property
     def atlas(self) -> tuple[int, int]:
@@ -153,7 +219,14 @@ class CubeInfo(DomainModel):
         description="Atlas rectangle [u, v, width, height] of each face; a layer with 'part' "
         "and 'face' draws in that face's own coordinates (0..width-1, 0..height-1)."
     )
-    sides: FaceRect = Field(description="Rectangle of the four sides as one strip ('sides').")
+    sides: FaceRect | None = Field(
+        default=None,
+        description="Rectangle of the four sides as one strip ('sides'); null: they are apart.",
+    )
+    turned: dict[CubeFace, str] = Field(
+        default_factory=dict,
+        description="Faces that show their rectangle turned over or rotated (imported models).",
+    )
 
 
 class PartInfo(DomainModel):
@@ -165,10 +238,27 @@ class PartInfo(DomainModel):
 
 
 class ModelInfo(DomainModel):
-    """A model the tool can paint (mode='compose', kind='entity')."""
+    """A model the tool can paint (compose.model)."""
 
     name: str = Field(description="Model name, for compose.model.")
-    texture: str = Field(description="Vanilla texture it replaces, e.g. 'entity/zombie/zombie'.")
+    texture: str | None = Field(
+        description=(
+            "Vanilla texture it replaces, e.g. 'entity/zombie/zombie', or the sprite with the "
+            "texture of an imported model (null: it had none)."
+        )
+    )
     width: int = Field(description="Atlas width in pixels.")
     height: int = Field(description="Atlas height in pixels.")
     parts: tuple[PartInfo, ...] = Field(description="The parts, with the face rectangles.")
+
+
+class ModelImport(DomainModel):
+    """What ``import_model`` returns (SPEC-030)."""
+
+    model: ModelInfo = Field(description="The parts and where their faces are on the atlas.")
+    bounds: dict[str, tuple[Vec3, Vec3]] = Field(
+        description="Lowest and highest corner of every part in the model's space, as it stands."
+    )
+    animations: tuple[str, ...] = Field(default=(), description="Animations kept in the file.")
+    notes: tuple[str, ...] = Field(default=(), description="What was changed or left out.")
+    preview_path: Path = Field(description="Sheet: the atlas and the model in 3D.")

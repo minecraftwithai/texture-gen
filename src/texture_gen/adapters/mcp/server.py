@@ -20,6 +20,7 @@ from pydantic import Field
 
 from texture_gen.adapters.mcp.paths import PathPolicy
 from texture_gen.application import TextureService
+from texture_gen.domain.model import ModelImport, ModelSpec
 from texture_gen.domain.patch import PixelEdit
 from texture_gen.domain.reference import ReferenceAnalysis
 from texture_gen.domain.report import TextureResult
@@ -191,6 +192,8 @@ def _checked_spec(spec: TextureSpec, policy: PathPolicy) -> TextureSpec:
     if compose is not None and compose.reference is not None:
         guide = compose.reference.model_copy(update={"path": policy.check(compose.reference.path)})
         spec = spec.model_copy(update={"compose": compose.model_copy(update={"reference": guide})})
+    if compose is not None and isinstance(compose.model, ModelSpec) and compose.model.source:
+        policy.check(compose.model.source.path)
     return spec
 
 
@@ -219,80 +222,37 @@ def _import_result(result: SpriteImport) -> CallToolResult:
     )
 
 
-def build_server(
-    service: TextureService | None = None, policy: PathPolicy | None = None
-) -> MCPServer:
-    """Create the MCP server with its tools.
+def _model_result(result: ModelImport) -> CallToolResult:
+    """The parts in short: the rectangles of a large model would fill the conversation."""
+    parts = [
+        {
+            "name": part.name,
+            "from": result.bounds[part.name][0],
+            "to": result.bounds[part.name][1],
+            "boxes": len(part.cubes),
+        }
+        for part in result.model.parts
+    ]
+    summary = {
+        "name": result.model.name,
+        "texture": result.model.texture,
+        "atlas": [result.model.width, result.model.height],
+        "parts": parts,
+        "animations": result.animations,
+        "notes": result.notes,
+        "preview_path": str(result.preview_path),
+    }
+    image = base64.b64encode(result.preview_path.read_bytes()).decode("ascii")
+    return CallToolResult(
+        content=[
+            TextContent(type="text", text=json.dumps(summary, ensure_ascii=False)),
+            ImageContent(type="image", data=image, mime_type="image/png"),
+        ]
+    )
 
-    Args:
-        service: The facade to call; by default one writing to ``policy.workdir``.
-        policy: Allowed paths; by default read from ``TEXGEN_WORKDIR``/``TEXGEN_ALLOWED_DIRS``.
 
-    Returns:
-        The server, ready to ``run()``.
-    """
-    policy = policy or PathPolicy.from_env(os.environ)
-    service = service or TextureService(policy.workdir)
-    server = MCPServer(SERVER_NAME, instructions=INSTRUCTIONS)
-
-    @server.tool()
-    def get_spec_schema() -> dict[str, Any]:
-        """JSON Schema of TextureSpec, with a description of every field."""
-        return service.schema()
-
-    @server.tool()
-    def get_drawing_guide() -> str:
-        """How to draw a good texture: art rules, how to write a grid, and complete examples.
-
-        Read it before the first drawing (mode='compose') of a conversation.
-        """
-        return service.drawing_guide()
-
-    @server.tool()
-    def list_palettes() -> dict[str, Any]:
-        """Palette presets (palette.preset) with their color ramps, dark to light."""
-        return {"palettes": [info.model_dump(mode="json") for info in service.palettes()]}
-
-    @server.tool(structured_output=False)
-    def generate_texture(spec: TextureSpec) -> CallToolResult:
-        """Make a texture from a TextureSpec. Returns the report summary and the preview sheet."""
-        with _tool_errors():
-            return _with_preview(service.generate(_checked_spec(spec, policy)))
-
-    @server.tool(structured_output=False)
-    def convert_image(
-        image_path: Annotated[str, Field(description="Reference image (PNG, JPG or WebP).")],
-        kind: Annotated[
-            TextureKind,
-            Field(description="'item' or 'block' (entities: use mode='vanilla' instead)."),
-        ],
-        name: Annotated[str, Field(description="Texture name in snake_case, e.g. 'ember_sword'.")],
-        size: Annotated[
-            int,
-            Field(ge=1, le=MAX_SIZE, description="Side in pixels: 16 or 32 in the game."),
-        ] = 16,
-        max_colors: Annotated[
-            int, Field(ge=2, le=64, description="Colors extracted from the image.")
-        ] = 6,
-    ) -> CallToolResult:
-        """Convert a reference image into a texture with the default rules (a shortcut)."""
-        with _tool_errors():
-            image = policy.check(Path(image_path))
-            return _with_preview(service.convert(image, kind, name, size, max_colors))
-
-    @server.tool(structured_output=False)
-    def list_models() -> CallToolResult:
-        """Entity models to paint a new mob texture on (mode='compose', kind='entity').
-
-        For each model: the vanilla texture it replaces, the atlas size and, per part and box,
-        the rectangle [u, v, width, height] of every face. A layer with "part" (and "face")
-        draws in that face's own coordinates, so the sizes here are the canvas of each face.
-        """
-        with _tool_errors():
-            models = [info.model_dump(mode="json") for info in service.models()]
-            return CallToolResult(
-                content=[TextContent(type="text", text=json.dumps(models, ensure_ascii=False))]
-            )
+def _add_image_tools(server: MCPServer, service: TextureService, policy: PathPolicy) -> None:
+    """Tools that read the user's images."""
 
     @server.tool(structured_output=False)
     def analyze_reference(
@@ -348,6 +308,115 @@ def build_server(
         with _tool_errors():
             image = policy.check(Path(image_path))
             return _import_result(service.import_pixel_art(image, name, kind, colors, pixels))
+
+
+def _add_model_tools(server: MCPServer, service: TextureService, policy: PathPolicy) -> None:
+    """Tools about 3D models."""
+
+    @server.tool(structured_output=False)
+    def list_models(
+        name: Annotated[
+            str | None, Field(description="Only this model, e.g. an imported one. Null: all.")
+        ] = None,
+    ) -> CallToolResult:
+        """Models to paint (compose.model): the game's and the ones opened with import_model.
+
+        For each model: the texture it has, the atlas size and, per part and box,
+        the rectangle [u, v, width, height] of every face. A layer with "part" (and "face")
+        draws in that face's own coordinates, so the sizes here are the canvas of each face.
+        """
+        with _tool_errors():
+            models = [info.model_dump(mode="json") for info in service.models(name)]
+            return CallToolResult(
+                content=[TextContent(type="text", text=json.dumps(models, ensure_ascii=False))]
+            )
+
+    @server.tool(structured_output=False)
+    def import_model(
+        model_path: Annotated[str, Field(description="A .bbmodel file (Blockbench project).")],
+        name: Annotated[str, Field(description="Name for it in snake_case, e.g. 'forest_troll'.")],
+        parts: Annotated[
+            list[str] | None,
+            Field(description="Only these parts, e.g. ['club']. Null: the whole model."),
+        ] = None,
+        texture: Annotated[
+            str | None, Field(description="Which texture, when the project has several.")
+        ] = None,
+    ) -> CallToolResult:
+        """Open a ready-made Blockbench model to repaint it, change it or reuse a part.
+
+        Returns its parts (with their corners in the model's space) and a preview. Then use it by
+        name: compose.model = "<name>", with {"shape": {"type": "sprite", "name": "<name>"}} as the
+        first layer to start from its texture. The resulting .bbmodel keeps the groups and
+        animations of the original. With 'parts', the atlas holds only their texture.
+        """
+        with _tool_errors():
+            path = policy.check(Path(model_path))
+            return _model_result(service.import_model(path, name, tuple(parts or ()), texture))
+
+
+def build_server(
+    service: TextureService | None = None, policy: PathPolicy | None = None
+) -> MCPServer:
+    """Create the MCP server with its tools.
+
+    Args:
+        service: The facade to call; by default one writing to ``policy.workdir``.
+        policy: Allowed paths; by default read from ``TEXGEN_WORKDIR``/``TEXGEN_ALLOWED_DIRS``.
+
+    Returns:
+        The server, ready to ``run()``.
+    """
+    policy = policy or PathPolicy.from_env(os.environ)
+    service = service or TextureService(policy.workdir)
+    server = MCPServer(SERVER_NAME, instructions=INSTRUCTIONS)
+    _add_image_tools(server, service, policy)
+    _add_model_tools(server, service, policy)
+
+    @server.tool()
+    def get_spec_schema() -> dict[str, Any]:
+        """JSON Schema of TextureSpec, with a description of every field."""
+        return service.schema()
+
+    @server.tool()
+    def get_drawing_guide() -> str:
+        """How to draw a good texture: art rules, how to write a grid, and complete examples.
+
+        Read it before the first drawing (mode='compose') of a conversation.
+        """
+        return service.drawing_guide()
+
+    @server.tool()
+    def list_palettes() -> dict[str, Any]:
+        """Palette presets (palette.preset) with their color ramps, dark to light."""
+        return {"palettes": [info.model_dump(mode="json") for info in service.palettes()]}
+
+    @server.tool(structured_output=False)
+    def generate_texture(spec: TextureSpec) -> CallToolResult:
+        """Make a texture from a TextureSpec. Returns the report summary and the preview sheet."""
+        with _tool_errors():
+            return _with_preview(service.generate(_checked_spec(spec, policy)))
+
+    @server.tool(structured_output=False)
+    def convert_image(
+        image_path: Annotated[str, Field(description="Reference image (PNG, JPG or WebP).")],
+        kind: Annotated[
+            TextureKind,
+            Field(description="'item' or 'block' (entities: use mode='vanilla' instead)."),
+        ],
+        name: Annotated[str, Field(description="Texture name in snake_case, e.g. 'ember_sword'.")],
+        size: Annotated[
+            int,
+            Field(ge=1, le=MAX_SIZE, description="Side in pixels: 16 or 32 in the game."),
+        ] = 16,
+        max_colors: Annotated[
+            int, Field(ge=2, le=64, description="Colors extracted from the image.")
+        ] = 6,
+    ) -> CallToolResult:
+        """Convert a reference image into a texture with the default rules (a shortcut)."""
+        with _tool_errors():
+            image = policy.check(Path(image_path))
+            return _with_preview(service.convert(image, kind, name, size, max_colors))
 
     @server.tool(structured_output=False)
     def patch_texture(
