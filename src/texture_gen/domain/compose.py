@@ -24,7 +24,7 @@ from pydantic import (
 )
 
 from texture_gen.domain.base import DomainModel
-from texture_gen.domain.color import SNAKE_CASE, Color
+from texture_gen.domain.color import SNAKE_CASE, Color, check_visible
 from texture_gen.domain.model import ModelSpec, PartFace
 from texture_gen.domain.sprite import EMPTY_CELL, LegendKey, SpriteShape
 from texture_gen.domain.types import Face
@@ -33,7 +33,6 @@ PATTERN_PATTERN = r"^(flat|noise|vanilla:(block|item)/[a-z0-9_]+(/[a-z0-9_]+)*)$
 VANILLA_PATTERN_PREFIX = "vanilla:"
 REF_PREFIX = "ref:"
 REF_PATTERN = r"^ref:[0-9]+$"
-_OPAQUE = 255
 _FACE_COVERAGE = frozenset({Face.TOP, Face.SIDE})
 _HEX_LIKE = re.compile(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})")
 
@@ -57,7 +56,8 @@ class MaterialSpec(DomainModel):
     color: Color | RefColor = Field(
         description=(
             "Base (middle) tone of the material's ramp: '#RRGGBB', or 'ref:N' for color group N "
-            "of the reference image (see analyze_reference)."
+            "of the reference image (see analyze_reference). '#RRGGBBAA' makes every shade "
+            "see-through (ice, ghosts)."
         )
     )
     shades: int = Field(
@@ -98,6 +98,13 @@ class MaterialSpec(DomainModel):
             "that glows in the dark (eyes, cracks with light)."
         ),
     )
+
+    @field_validator("color")
+    @classmethod
+    def _visible_color(cls, value: Color | str) -> Color | str:
+        if isinstance(value, Color):
+            check_visible(value, "material color")
+        return value
 
 
 class Fill(DomainModel):
@@ -413,8 +420,10 @@ class ComposeSpec(DomainModel):
         default_factory=dict,
         description=(
             "What each character of the 'grid' and 'band' layers paints: an exact color "
-            "'#RRGGBB', 'ref:N' (color group N of the reference image) or the name of a "
-            "material, e.g. {'k': '#4a0f1c', 'r': '#b3283a', 's': 'stone'}. '.' is always empty."
+            "'#RRGGBB' ('#RRGGBBAA' for see-through pixels, e.g. '#7fd6ff66' for glass: they "
+            "replace what is below, they do not mix with it), 'ref:N' (color group N of the "
+            "reference image) or the name of a material, e.g. {'k': '#4a0f1c', 'r': '#b3283a', "
+            "'s': 'stone'}. '.' is always empty."
         ),
     )
     materials: dict[MaterialName, MaterialSpec] = Field(
@@ -508,14 +517,10 @@ class ComposeSpec(DomainModel):
 
     @field_validator("legend")
     @classmethod
-    def _opaque_legend(cls, value: dict[str, LegendValue]) -> dict[str, LegendValue]:
+    def _visible_legend(cls, value: dict[str, LegendValue]) -> dict[str, LegendValue]:
         for key, paint in value.items():
-            if isinstance(paint, Color) and paint.rgba[3] != _OPAQUE:
-                msg = (
-                    f"legend {key!r}: colors must be opaque, got {paint.to_hex()!r}; use "
-                    "'#RRGGBB', and '.' for transparent pixels"
-                )
-                raise ValueError(msg)
+            if isinstance(paint, Color):
+                check_visible(paint, f"legend {key!r}")
         return value
 
     @model_validator(mode="after")

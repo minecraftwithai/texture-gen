@@ -20,6 +20,7 @@ from texture_gen.core.preview.canvas import check_rgba
 from texture_gen.core.preview.model3d import (
     Points,
     draw_points,
+    lit,
     model_samples,
     paint_nearest,
     sample_density,
@@ -119,8 +120,7 @@ def item_samples(img: RGBAImage, density: int) -> Samples:
         x = (cols[:, None] + s) * texel
         y = ITEM_UNITS - (rows[:, None] + t) * texel
         points.append(np.stack([x, y, np.broadcast_to(8 + z, x.shape)], axis=-1).reshape(-1, 3))
-        lit = np.rint(img[rows, cols, :3] * light).astype(np.uint8)
-        colors.append(np.repeat(lit, len(s), axis=0))
+        colors.append(np.repeat(lit(img[rows, cols], light), len(s), axis=0))
 
     s, t = (g.ravel() for g in np.meshgrid(steps, steps))
     for z in (-0.5, 0.5):

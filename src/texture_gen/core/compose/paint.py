@@ -107,8 +107,12 @@ def resolve_references(spec: ComposeSpec, colors: tuple[Color, ...]) -> ComposeS
 
 
 def compose_palette(spec: ComposeSpec) -> Palette:
-    """The palette of a composed texture: a ramp per material, then the legend's exact colors."""
-    return Palette(ramps=tuple(material_ramp(m) for m in paint_materials(spec).values()))
+    """The palette of a composed texture: a ramp per material, then the legend's exact colors.
+
+    Palettes are about color, not alpha: see-through paints enter as solid ones (SPEC-027).
+    """
+    ramps = (material_ramp(material) for material in paint_materials(spec).values())
+    return Palette(ramps=tuple(tuple(color.solid for color in ramp) for ramp in ramps))
 
 
 def mirrored(mask: Mask, mirror: str) -> Mask:

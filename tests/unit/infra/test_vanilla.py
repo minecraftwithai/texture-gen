@@ -50,6 +50,7 @@ def test_lists_textures(dirs: tuple[Path, Path]) -> None:
     library = _library(dirs)
     assert library.list_textures() == [
         "block/diamond_ore",
+        "block/red_stained_glass",
         "block/sea_lantern",
         "block/stone",
         "entity/test_mob/test_mob",

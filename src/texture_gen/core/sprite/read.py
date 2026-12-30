@@ -57,18 +57,20 @@ class ReadDrawing:
 def sprite_from_pixels(name: str, img: RGBAImage) -> Sprite:
     """Write an image at its real size as text, one character per color, dark to light.
 
+    See-through pixels keep their alpha: the same color with another alpha is another character.
+
     Raises:
         ReferenceImageError: More colors than characters, or nothing visible.
     """
-    visible = img[..., 3] >= ALPHA_THRESHOLD
+    visible = img[..., 3] > 0
     if not visible.any():
         msg = f"{name}: nothing visible to turn into a drawing"
         raise ReferenceImageError(msg)
-    colors, labels = np.unique(img[visible][:, :3], axis=0, return_inverse=True)
+    colors, labels = np.unique(img[visible], axis=0, return_inverse=True)
     if len(colors) > len(CHARACTERS):
         msg = f"{name} has {len(colors)} colors, more than the {len(CHARACTERS)} a legend holds"
         raise ReferenceImageError(msg)
-    order = np.argsort(np.asarray(srgb_to_oklab(colors))[:, 0], kind="stable")
+    order = np.argsort(np.asarray(srgb_to_oklab(colors[:, :3]))[:, 0], kind="stable")
     char_of = np.empty(len(colors), dtype="<U1")
     char_of[order] = list(CHARACTERS[: len(colors)])
     cells = np.full(img.shape[:2], EMPTY_CELL, dtype="<U1")
@@ -109,6 +111,9 @@ def _without_specks(visible: Mask) -> Mask:
 
 
 def _fewer_colors(img: RGBAImage, colors: int) -> RGBAImage:
+    """``img`` with at most ``colors`` colors; as it is when it already has so few."""
+    if len(np.unique(img[img[..., 3] > 0], axis=0)) <= colors:
+        return img
     clusters = cluster_colors(img, colors)
     out = np.zeros_like(img)
     for index, color in enumerate(clusters.colors):
@@ -185,7 +190,7 @@ def read_drawings(
         img, exact = _real_size(img, whole=whole)
     if not whole:
         img = AutoRemover()(img)
-    visible = img[..., 3] >= ALPHA_THRESHOLD
+    visible = img[..., 3] > 0 if exact else img[..., 3] >= ALPHA_THRESHOLD
     if not exact:
         visible = _without_specks(visible)
     if not visible.any():

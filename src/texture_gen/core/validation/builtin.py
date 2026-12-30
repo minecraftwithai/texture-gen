@@ -141,6 +141,20 @@ def unusual_size(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> li
     )
 
 
+@register_rule("FAINT_PIXELS", ALL_KINDS)
+def faint_pixels(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> list[Issue]:
+    """Pixels so transparent that the game leaves them out (SPEC-027)."""
+    count = int(((img[..., 3] > 0) & (img[..., 3] < t.FAINT_ALPHA)).sum())
+    if count == 0:
+        return []
+    return _issue(
+        Severity.INFO,
+        "FAINT_PIXELS",
+        f"{count} pixels are less than 10% opaque: the game may not draw them",
+        "Use an alpha of 1a or more ('#RRGGBB1a'), or leave the pixels empty",
+    )
+
+
 @register_rule("TOO_SMALL", ITEM)
 def too_small(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> list[Issue]:
     """Item that fills too little of the canvas."""

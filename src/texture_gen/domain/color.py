@@ -16,6 +16,20 @@ _OPAQUE_SUFFIX = "ff"
 _CHANNEL_MAX = 255
 
 
+def check_visible(color: Color, where: str) -> None:
+    """Refuse a color that would paint nothing.
+
+    Raises:
+        ValueError: Alpha 0, with what to write instead.
+    """
+    if color.rgba[3] == 0:
+        msg = (
+            f"{where}: {color.to_hex()!r} is fully transparent; to leave pixels empty use '.' in "
+            "a drawing, an 'erase' layer, or 'transparent' in an edit"
+        )
+        raise ValueError(msg)
+
+
 class Color(RootModel[str]):
     """sRGB color as a hex string: '#RRGGBB' (opaque) or '#RRGGBBAA'.
 
@@ -70,6 +84,11 @@ class Color(RootModel[str]):
         digits = self.root[1:]
         alpha = int(digits[6:8], 16) if len(digits) == len("rrggbbaa") else _CHANNEL_MAX
         return int(digits[0:2], 16), int(digits[2:4], 16), int(digits[4:6], 16), alpha
+
+    @property
+    def solid(self) -> Self:
+        """The same color, fully opaque."""
+        return type(self).from_rgba(*self.rgba[:3])
 
     def to_hex(self) -> str:
         """Return the normalized hex string ('#rrggbb', or '#rrggbbaa' if not opaque)."""

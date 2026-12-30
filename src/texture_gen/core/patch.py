@@ -6,8 +6,6 @@ from texture_gen.domain.patch import PixelEdit
 from texture_gen.domain.types import RGBAImage
 from texture_gen.errors import SpecError
 
-_OPAQUE = 255
-
 
 def apply_patch(img: RGBAImage, pixels: Sequence[PixelEdit]) -> RGBAImage:
     """Apply pixel edits in order (later edits win) on a copy of ``img``.
@@ -36,5 +34,5 @@ def apply_patch(img: RGBAImage, pixels: Sequence[PixelEdit]) -> RGBAImage:
         if edit.color == "transparent":
             out[edit.y, edit.x] = 0
         else:
-            out[edit.y, edit.x] = (*edit.color.rgba[:3], _OPAQUE)
+            out[edit.y, edit.x] = edit.color.rgba
     return out

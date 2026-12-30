@@ -29,6 +29,8 @@ MIN_CELLS = 5
 """Fewest cells on the longest side of a drawing."""
 SLACK = 0.35
 """How much a cell may be larger or smaller than the average one."""
+DRIFT = 0.12
+"""Most the average cell of a grid may differ from the size it was looked for with."""
 STIFFNESS = 4.0
 """Cost of an uneven cell, in average cuts per squared relative deviation."""
 ALPHA_EDGE = 0.5
@@ -149,6 +151,12 @@ def _clarity(profiles: tuple[Floats, Floats], cuts: list[Cuts]) -> float:
     return max(0.0, (on_lines / total - chance) / (1 - chance))
 
 
+def _is_steady(grid: PixelGrid, side: int, cell: float) -> bool:
+    """Whether the cells found have the size looked for (else lines were skipped to fit it)."""
+    found = side / (max(len(grid.rows), len(grid.cols)) - 1)
+    return abs(found / cell - 1) <= DRIFT
+
+
 def _cell_sizes(side: int) -> list[float]:
     """Cell sizes to try, from few large cells to ``MAX_MEASURED_SIDE`` small ones."""
     smallest, largest = max(MIN_CELL, side / (MAX_MEASURED_SIDE * 1.1)), side / MIN_CELLS
@@ -187,8 +195,9 @@ def find_grid(img: RGBAImage, pixels: int | None = None) -> PixelGrid:
             for n in img.shape[:2]
         )
         return PixelGrid(rows, cols, 1.0)
-    tried = [_grid(flat, profiles, cell) for cell in _cell_sizes(side)]
-    return max(tried, key=lambda result: result[1])[0]
+    tried = [(cell, *_grid(flat, profiles, cell)) for cell in _cell_sizes(side)]
+    steady = [result for result in tried if _is_steady(result[1], side, result[0])]
+    return max(steady or tried, key=lambda result: result[2])[1]
 
 
 def sample_cells(img: RGBAImage, grid: PixelGrid) -> RGBAImage:

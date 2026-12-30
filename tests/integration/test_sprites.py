@@ -115,3 +115,11 @@ async def test_through_mcp(service: TextureService, image: Path, tmp_path: Path)
         spec = _spec({"name": "club"}).model_dump(mode="json")
         drawn = await client.call_tool("generate_texture", {"spec": spec})
         assert not drawn.is_error
+
+
+def test_a_sprite_larger_than_the_texture_says_what_to_do(
+    service: TextureService, image: Path
+) -> None:
+    service.import_pixel_art(image, "club")
+    with pytest.raises(SpecError, match=r"larger than the 16x16 texture.*pixels=16"):
+        service.generate(_spec({"name": "club"}).model_copy(update={"size": 16}))

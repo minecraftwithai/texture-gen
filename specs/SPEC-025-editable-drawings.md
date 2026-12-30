@@ -97,7 +97,10 @@ preservam a contagem de cores), integração (serviço e MCP). Imagens dos teste
 - Decisão: `sprite` vira `grid` antes do pipeline. A pintura, a prévia e a validação não mudam.
 - **Implementação** (2026-12-30): a "clareza" da grade compara as mudanças de cor que caem nas linhas com o que cairia por
   acaso. Fotos e degradês de teste dão até 0,07 e pixel art irregular e com ruído, de 0,34 para cima; o corte é 0,2. A
-  imagem do usuário dá 0,55 e 0,37.
+  imagem do usuário deu 0,55 e 0,37 (ver abaixo).
 - As linhas da grade atravessam o desenho todo. Em imagens de IA, pedaços soltos podem estar fora dessa grade e perder uma
   coluna da borda (visto numa lasca da clava quebrada): corrige-se com uma `grid` por cima.
+- 2026-12-30: a medida passou a descartar grades cujas células não têm, em média, o tamanho procurado (linhas puladas). A
+  clava do usuário saiu com 32×34 em vez de 30×32, com a clareza de 0,55 para 0,69, e a quebrada de 0,37 para 0,55: o cabo e
+  as lascas ganharam as linhas que faltavam. `pixels: 32` dá a versão que cabe em 32×32.
 - `straighten` corrige a inclinação, não uma curva. Falta a revisão do usuário (CA8).

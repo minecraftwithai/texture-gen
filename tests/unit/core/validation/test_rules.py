@@ -162,6 +162,7 @@ def test_rules_declare_kinds(rule: object) -> None:
 
 ENTITY_RULES = {
     "TOO_MANY_COLORS",
+    "FAINT_PIXELS",
     "LOW_CONTRAST",
     "OFF_REFERENCE_COLORS",
     "UNPAINTED_FACE",

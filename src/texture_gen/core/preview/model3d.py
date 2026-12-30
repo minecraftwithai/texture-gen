@@ -3,7 +3,8 @@
 Orthographic projection with a z-buffer: every face is sampled densely (several points per
 texel), each point is turned and projected, and the closest point wins each pixel. Faces are
 lit as in the game: top 1.0, front and back 0.8, sides 0.6, bottom 0.5. Transparent texels are
-skipped, so the holes of an overlay show what is under them.
+skipped, so the holes of an overlay show what is under them; see-through ones are mixed with
+what is behind (SPEC-027).
 """
 
 import math
@@ -36,6 +37,7 @@ VIEWS: tuple[tuple[str, float, float], ...] = (
 VIEW_HEIGHT = 160
 """About how large (in pixels) the model's largest side is drawn in the preview."""
 _MARGIN = 2
+_OPAQUE = 255
 
 
 def _face_points(cube: CubeSpec, face: CubeFace, s: Points, t: Points) -> Points:
@@ -64,6 +66,13 @@ def _face_points(cube: CubeSpec, face: CubeFace, s: Points, t: Points) -> Points
     if cube.mirror:
         x = x0 + x1 - x
     return np.stack([x, y, z], axis=-1)
+
+
+def lit(texels: NDArray[np.uint8], light: float) -> NDArray[np.uint8]:
+    """RGBA texels in a light from 0 to 1; the alpha stays."""
+    out = texels.copy()
+    out[:, :3] = np.rint(texels[:, :3] * light).astype(np.uint8)
+    return out
 
 
 def _rotation(degrees: tuple[float, float, float]) -> Points:
@@ -102,11 +111,10 @@ def _part_samples(
             texels = atlas[rows, cols].reshape(-1, 4)
             keep = texels[:, 3] > 0
             pts = _face_points(cube, face, s.ravel(), t.ravel())[keep]
-            lit = np.rint(texels[keep, :3] * FACE_LIGHT[face]).astype(np.uint8)
             points.append(pts)
-            colors.append(lit)
+            colors.append(lit(texels[keep], FACE_LIGHT[face]))
     if not points:
-        return np.zeros((0, 3)), np.zeros((0, 3), dtype=np.uint8)
+        return np.zeros((0, 3)), np.zeros((0, 4), dtype=np.uint8)
     pts = np.concatenate(points)
     pivot = np.array(part.pivot)
     pts = (pts - pivot) @ _rotation(part.rotation).T + pivot
@@ -173,13 +181,43 @@ def paint_nearest(
     depth: Points,
     colors: NDArray[np.uint8],
 ) -> None:
-    """Paint each point on ``out`` (in place); the smallest ``depth`` wins each pixel."""
-    order = np.lexsort((np.arange(len(depth)), depth))
-    flat = rows[order] * out.shape[1] + cols[order]
-    _, first = np.unique(flat, return_index=True)
-    chosen = order[first]
-    out[rows[chosen], cols[chosen], :3] = colors[chosen]
-    out[rows[chosen], cols[chosen], 3] = 255
+    """Paint RGBA points on ``out`` (in place): the closest solid one wins each pixel.
+
+    The closest see-through point in front of it is then mixed over it (only one: what is
+    behind it is already hidden enough for a preview).
+    """
+    solid = colors[:, 3] == _OPAQUE
+    behind = np.full(out.shape[:2], np.inf)
+    chosen = _nearest(np.flatnonzero(solid), rows, cols, depth, out.shape[1])
+    out[rows[chosen], cols[chosen]] = colors[chosen]
+    behind[rows[chosen], cols[chosen]] = depth[chosen]
+    if solid.all():
+        return
+    glass = _nearest(np.flatnonzero(~solid), rows, cols, depth, out.shape[1])
+    glass = glass[depth[glass] < behind[rows[glass], cols[glass]]]
+    at = rows[glass], cols[glass]
+    out[at] = _mixed(colors[glass], out[at])
+
+
+def _nearest(
+    among: NDArray[np.intp],
+    rows: NDArray[np.int64],
+    cols: NDArray[np.int64],
+    depth: Points,
+    width: int,
+) -> NDArray[np.intp]:
+    """Index of the closest point of each pixel, among some of the points (ties: the first)."""
+    order = among[np.lexsort((among, depth[among]))]
+    _, first = np.unique(rows[order] * width + cols[order], return_index=True)
+    return np.asarray(order[first])
+
+
+def _mixed(top: NDArray[np.uint8], below: NDArray[np.uint8]) -> NDArray[np.uint8]:
+    """See-through RGBA colors over others (which may be transparent themselves)."""
+    a, b = top[:, 3:] / _OPAQUE, below[:, 3:] / _OPAQUE
+    alpha = a + b * (1 - a)
+    rgb = (top[:, :3] * a + below[:, :3] * b * (1 - a)) / alpha
+    return np.rint(np.concatenate([rgb, alpha * _OPAQUE], axis=1)).astype(np.uint8)
 
 
 def model_scale(model: ModelSpec, target: int = VIEW_HEIGHT) -> int:

@@ -37,8 +37,8 @@ def test_without_palette_colors_are_sorted_dark_to_light() -> None:
     assert used_colors(_image(colors)) == [colors[1], colors[2], colors[0]]
 
 
-def test_semi_transparent_below_half_is_ignored() -> None:
-    img = np.array([[[10, 20, 30, 127], [40, 50, 60, 128]]], dtype=np.uint8)
+def test_see_through_colors_count_and_empty_pixels_do_not() -> None:
+    img = np.array([[[10, 20, 30, 0], [40, 50, 60, 40]]], dtype=np.uint8)
     assert used_colors(img) == [Color("#28323c")]
 
 

@@ -2,7 +2,7 @@
 
 import numpy as np
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from helpers.sprite import club, enlarged, pixels_of
@@ -35,6 +35,7 @@ def test_uneven_and_noisy_enlargement_is_measured(cell: float, uneven: float, no
 
 
 @settings(max_examples=15, deadline=None)
+@example(cell=19.875, seed=1)
 @given(cell=st.floats(6.0, 24.0), seed=st.integers(0, 50))
 def test_any_cell_size_keeps_the_drawing(cell: float, seed: int) -> None:
     original = pixels_of(club())

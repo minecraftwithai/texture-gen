@@ -1,6 +1,6 @@
 # SPEC-027 — Transparência parcial
 
-- **Status:** Todo
+- **Status:** Review
 - **Fase:** 3
 - **Depende de:** SPEC-022, SPEC-025
 - **Pacotes afetados:** `src/texture_gen/domain/` (`compose.py`, `patch.py`), `src/texture_gen/core/` (`compose`,
@@ -41,12 +41,12 @@ O Claude escreve a transparência na cor (`#RRGGBBAA`), ela chega ao PNG como fo
   registrado como translúcido no código; o export (SPEC-010) lembra disso.
 
 ## Critérios de aceite
-- [ ] CA1 Uma cor `#RRGGBBAA` da legenda sai igual no PNG, com e sem pós-processamento.
-- [ ] CA2 Um material com alfa mantém o alfa em todos os tons.
-- [ ] CA3 `item/...` ou `block/red_stained_glass` como `sprite` sai igual ao do jogo, com alfa.
-- [ ] CA4 A prévia de um pixel com 50% é a média entre a cor e o fundo, no slot, no cubo, no mob e na mão.
-- [ ] CA5 `patch_texture` aceita `#RRGGBBAA`.
-- [ ] CA6 Texturas sem alfa parcial não mudam um byte (goldens iguais).
+- [x] CA1 Uma cor `#RRGGBBAA` da legenda sai igual no PNG, com e sem pós-processamento.
+- [x] CA2 Um material com alfa mantém o alfa em todos os tons.
+- [x] CA3 `item/...` ou `block/red_stained_glass` como `sprite` sai igual ao do jogo, com alfa.
+- [x] CA4 A prévia de um pixel com 50% é a média entre a cor e o fundo, no slot, no cubo, no mob e na mão.
+- [x] CA5 `patch_texture` aceita `#RRGGBBAA`.
+- [x] CA6 Texturas sem alfa parcial não mudam um byte (goldens iguais).
 
 ## Testes
 Unit por módulo, integração com um vidro e um fantasma, goldens atuais.

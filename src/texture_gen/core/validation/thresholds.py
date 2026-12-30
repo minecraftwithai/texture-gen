@@ -37,3 +37,6 @@ REFERENCE_CELL_OPAQUE = 0.5
 MAX_REFERENCE_DISTANCE = 0.12
 """OFF_REFERENCE_COLORS: mean OKLab distance to the reference's color groups above this is
 reported (SPEC-019). Ramps built from 'ref:N' colors stay well below it."""
+
+FAINT_ALPHA = 26
+"""FAINT_PIXELS: the game discards pixels below 10% of opacity."""

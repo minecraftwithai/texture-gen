@@ -89,9 +89,10 @@ def test_bad_legend_values_list_the_options(value: object) -> None:
         _compose(["a"], {"a": value})
 
 
-def test_legend_colors_are_opaque() -> None:
-    with pytest.raises(ValidationError, match="opaque"):
-        _compose(["a"], {"a": "#10203080"})
+def test_legend_colors_may_be_see_through_but_not_empty() -> None:
+    assert _compose(["a"], {"a": "#10203080"}).legend["a"] == Color("#10203080")
+    with pytest.raises(ValidationError, match="fully transparent"):
+        _compose(["a"], {"a": "#10203000"})
 
 
 def test_legend_material_must_exist() -> None:

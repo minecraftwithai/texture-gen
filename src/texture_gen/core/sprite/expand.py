@@ -42,6 +42,12 @@ def _grid_layer(
     assert isinstance(shape, SpriteShape)
     cells = edited_cells(sprite, shape)
     height, width = cells.shape
+    if layer.part is None and max(height, width) > size:
+        msg = (
+            f"the sprite {sprite.name!r} is {width}x{height}, larger than the {size}x{size} "
+            f"texture: take a 'box' of it, import it again with pixels={size}, or use a larger size"
+        )
+        raise SpecError(msg)
     colors = _sprite_colors(sprite, shape)
     used = [str(c) for c in dict.fromkeys(cells.reshape(-1).tolist()) if c != EMPTY_CELL]
     keys = {char: _key_for(colors[char], char, legend) for char in sorted(used)}

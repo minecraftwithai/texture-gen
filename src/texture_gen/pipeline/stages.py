@@ -25,6 +25,8 @@ from texture_gen.core.postprocess import (
     make_seamless,
     outline,
     remove_orphans,
+    solid,
+    with_alpha_of,
 )
 from texture_gen.core.preprocess import prepare_reference
 from texture_gen.core.preview import (
@@ -321,6 +323,7 @@ class PostProcess:
 
     ``remove_orphans → outline → apply_light → make_seamless → clamp_palette``; each step
     follows the ``PostSpec`` and the flags below. Blocks with ``tiling='seamless'`` wrap around.
+    The steps work on solid colors; each pixel gets its own alpha back at the end (SPEC-027).
 
     Attributes:
         light: Run ``apply_light`` (off for compose: its layers already have light).
@@ -355,7 +358,10 @@ class PostProcess:
     def __call__(self, ctx: PipelineContext) -> PipelineContext:
         """Post-process every face."""
         palette, faces = ctx.require_palette(), ctx.require_faces()
-        processed = {face: self._process(img, ctx.spec, palette) for face, img in faces.items()}
+        processed = {
+            face: with_alpha_of(self._process(solid(img), ctx.spec, palette), img)
+            for face, img in faces.items()
+        }
         return replace(ctx, faces=processed)
 
 
