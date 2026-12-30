@@ -20,6 +20,7 @@ The description decides *what* it is; an image decides *how it looks*. With an i
 of the length is blade, guard and handle, how wide is each one compared to the length. Turn those
 shares into pixels before drawing. From the corner (0, 31) to (31, 0) there are 32 steps: a handle
 of 30% takes 10 of them.
+An image pasted in the chat reaches the tools with `get_chat_image`: call it as soon as you see one.
 **If the image is already pixel art** (you can see its square pixels), do not redraw it: see "Start
 from a drawing" below.
 Ask the user only about what changes the drawing and cannot be guessed.
@@ -77,6 +78,29 @@ diagonal goes wrong; a `band` layer does the counting and you still choose every
 
 Put a `grid` on top for what is not regular: guard, gem, chips, pommel.
 
+### Large areas: materials and shapes
+
+A material is a color with its own tones: good for backgrounds, stone, planks and mobs.
+
+- `"materials": {"stone": {"color": "#7a7a7a", "pattern": "vanilla:block/cobblestone"}}` borrows the
+  light and dark drawing of a game texture (wood: `block/oak_planks`, metal: `block/iron_block`).
+  `"noise"` is a soft variation, `"shades": 1` the exact color, `"emissive": true` glows (mobs).
+- Paint it with `{"material": "stone", "shape": {...}, "shading": "dome"}`. Shapes: `fill` (default),
+  `rect` {x, y, width, height}, `ellipse` {cx, cy, rx, ry}, `polygon` {points}, `line` {points,
+  width}, `pixels` {points}. `bevel` and `dome` light the top left.
+- Layers paint in order. `"mirror": "x"` repeats one mirrored, `"erase": true` cuts a hole.
+- See-through things (glass, ice, slime, ghosts): colors with alpha in the legend, `"#8040c080"`.
+  Keep the frame or the outline solid, and 2 or 3 brighter, more solid pixels as a reflection.
+- A block whose faces differ: `compose.faces` with `top`, `side`, `bottom`, `front`, `back` or `all`,
+  instead of `layers`. A log is `top` and `side`; a furnace adds `front`.
+
+### From a photo or a painting
+
+`analyze_reference` numbers its color groups (`ref:0` is the largest). With `compose.reference`
+{path, colors}, `ref:N` works as a color, `{"type": "region", "colors": [0, 2]}` paints that part of
+the image, fitted to the canvas or to a box, and the preview compares both. A region is only a rough
+base: draw over it with a grid.
+
 ### Things that thicken and thin: `taper`
 
 A club, horn, tooth, bottle or flame is an axis plus its width at a few points. Do not count it by
@@ -112,6 +136,19 @@ A layer: `{"shape": {"type": "sprite", "name": "ogre_club", "straighten": true}}
   new drawing. Do what was asked and keep the rest as it was.
 - Small corrections: a `grid` on top, or `patch_texture`. Cut with `"erase": true`.
 - More than 16 pixels: `size` 32. Never squeeze it into 16; that is a different drawing.
+
+### Mobs: `kind: "entity"`
+
+- `compose.model` is a game model (`list_models` gives the rectangle of every face) or a new one:
+  `{"parts": [{"name": "head", "pivot": [0, 12, 0], "cubes": [{"origin": [-4, 12, -4], "size":
+  [8, 8, 8]}]}]}`. One unit is one pixel, y goes up, the feet are at y 0, the mob looks to -z and +x
+  is its right. A zombie is 32 tall and its head 8x8x8. Leave `uv` out: the boxes are placed for you.
+- A layer takes `part`, `face` (`front`, `back`, `left`, `right`, `top`, `bottom`, the strip `sides`
+  or `all`) and `cube` (which box). Its grid starts at the corner of that face.
+- First a material on every part, so there are no holes; then faces and details with grids.
+- To recolor a game mob: `mode: "vanilla"`, one rule per part, with `area` [x, y, width, height] read
+  on the 8 px grid of the preview.
+- The result has a `.bbmodel` with the texture on it, to animate or edit in Blockbench.
 
 ### A ready-made 3D model: `import_model`
 
@@ -169,13 +206,12 @@ it in a second step.
 - Tool, weapon or staff: set `"in_hand": "handheld"` (other items: `"generated"`). The preview adds
   the player's own view and what other players see. The game holds the item by the bottom left of
   the texture: is there enough handle below the hand's position, and does the shape read from the
-  side? The same texture is used there; the item's model in the mod must have the parent
-  `item/handheld` (or `item/generated`).
+  side? The same texture is used there; `export_texture` writes the pose in the item's model.
 - A staff or spear looks short in the default pose, which is made for swords. Do not redraw it: give
   `in_hand` an object with `thirdperson` and `firstperson` (`rotation`, `translation`, `scale`).
   A larger `scale` shows more handle behind the hand; `translation` y slides the item along the
-  hand, forward when it grows; `rotation` z leans it. The same numbers go in the item's model, in
-  `display`, as `thirdperson_righthand` and `firstperson_righthand` (`scale` three times).
+  hand, forward when it grows; `rotation` z leans it. A good start, held by the middle:
+  thirdperson [0, -90, 35], [0, 3.5, 1], 1.6; firstperson [0, -90, 25], [0, 4, -4], 1.
 - A longer handle, with everything else the same size, does not fit in a texture that already goes
   from corner to corner. Do as the game's spears: a second texture for the hand,
   `<name>_in_hand` with `size` 32, the same pixels plus the extra handle, and twice the `scale`.

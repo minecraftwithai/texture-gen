@@ -3,6 +3,8 @@
 Gerador de texturas no estilo **Minecraft (Java Edition)**, feito para ser operado pelo **Claude**.
 
 - **Desenho livre (`compose`):** você descreve ("espada de obsidiana com cabo dourado") ou manda uma imagem, e o Claude desenha pixel a pixel numa grade de texto. Vale para itens, blocos (com faces diferentes) e mobs.
+- **Itens 3D na mão:** modelo próprio, ou uma parte de um mob, com o desenho plano no inventário, como a luneta do jogo.
+- **Animação e transparência:** lava, fogo, brilho, vidro e fantasmas.
 - **Base vanilla (`vanilla`):** variantes de texturas do seu Minecraft, trocando as cores.
 - **Conversão (`reference`):** uma imagem pronta vira textura 16×16 com paleta, contorno e luz no estilo do jogo.
 - **Ciclo de revisão:** toda geração produz uma folha de prévia (ampliada, repetida 3×3, cubo isométrico, slot de inventário) que o Claude analisa para ajustar o resultado.
@@ -176,9 +178,14 @@ Tools do servidor:
 | `list_palettes` | presets de paleta |
 | `generate_texture` | gera a partir de uma spec; devolve o resumo do report **e a prévia (PNG)** |
 | `convert_image` | atalho: imagem de referência → textura, com paleta extraída |
+| `get_chat_image` | pega a imagem que o usuário acabou de colar no Chat; sem ela, lista as imagens salvas no último dia |
 | `import_pixel_art` | lê uma imagem em pixel art pixel por pixel e guarda o desenho, para editar numa camada `sprite` |
+| `analyze_reference` | separa as cores de uma imagem em grupos, para usar no desenho |
+| `list_models` | modelos que podem ser pintados: os do jogo e os importados |
+| `import_model` | abre um modelo do Blockbench (`.bbmodel`), inteiro ou só uma parte |
 | `patch_texture` | edita pixels de uma textura e refaz o report e a prévia |
 | `validate_texture` | mede um PNG e lista os problemas |
+| `export_texture` | escreve no mod: PNG, animação, modelos, blockstate, `items/` e nome |
 | `list_vanilla_textures` | busca texturas do **seu** Minecraft (`block/diamond_ore`, `item/diamond_sword`…) |
 | `get_vanilla_texture` | mostra uma textura vanilla: cores (para recolorir) e prévia |
 | `download_minecraft` | baixa o client oficial da Mojang para um cache local (o Claude pergunta antes) |
@@ -216,8 +223,13 @@ As texturas vanilla são da Mojang: a ferramenta **não as distribui**, só lê 
 sua máquina (`%APPDATA%\.minecraft` no Windows; mude com `TEXGEN_MINECRAFT_DIR`). Se a versão ainda não foi aberta no
 launcher, `download_minecraft` baixa o client oficial para `TEXGEN_CACHE_DIR` (padrão `%LOCALAPPDATA%\texture-gen`).
 
-A exportação para o mod (`export_texture`) chega com a SPEC-010; até lá, copie os PNGs da pasta de saída para
-`assets/<modid>/textures/`.
+**Imagem colada no Chat.** O Chat não entrega a imagem às ferramentas, mas quem cola copiou antes: `get_chat_image` a pega da
+área de transferência. Só lê imagens, só quando é chamada, e nunca lê texto. No Linux precisa de `wl-clipboard` (Wayland) ou
+`xclip` (X11). No WSL isso ainda não foi testado: se a imagem não for encontrada, salve-a e diga o caminho.
+
+**Exportar para o mod.** Aprovada a textura, peça "coloca no meu mod" e diga o id e a pasta do mod. `export_texture` escreve em
+`assets/<modid>/` no formato do jogo, não troca arquivos seus sem pedir e avisa o que falta fazer no código. A pasta do mod
+precisa estar em `TEXGEN_ALLOWED_DIRS`.
 
 ### Claude Code, via skill
 

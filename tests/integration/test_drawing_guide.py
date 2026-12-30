@@ -70,6 +70,11 @@ def test_the_instructions_show_a_band(service: TextureService) -> None:
     assert "compare_with" in INSTRUCTIONS
 
 
+def test_the_instructions_fit_where_they_are_read() -> None:
+    """Some clients cut them at about 4,900 characters: the end would never be seen."""
+    assert len(INSTRUCTIONS) < 4500
+
+
 def test_the_instructions_lead_to_drawing() -> None:
     assert "get_drawing_guide" in INSTRUCTIONS
     assert "compose.faces" in INSTRUCTIONS

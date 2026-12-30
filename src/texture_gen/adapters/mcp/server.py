@@ -40,99 +40,50 @@ CHAT_VIEW = 768
 """Largest side of the copy of a pasted image shown to the model."""
 
 INSTRUCTIONS = """\
-Makes Minecraft (Java) textures that look like part of the game. You are the artist: you draw the
-texture as rows of text (one character per pixel), the tool paints it exactly and returns a
-preview sheet you can see. Follow the user's description and images closely.
+Makes Minecraft (Java) textures and 3D items that look like part of the game. You are the artist:
+you write the drawing as rows of text, one character per pixel; the tool paints it exactly and
+returns a preview you can see. Follow the user's words and images closely.
 
-Two ways, pick by what the user wants:
+First:
+- The user pasted an image: call get_chat_image at once (tools cannot see the conversation) and
+  check that it is the same image.
+- Before the first drawing of a conversation: get_drawing_guide (art rules, every kind of layer,
+  complete examples), then 1 or 2 similar game textures with get_vanilla_texture, for style.
 
-1. Something NEW (a block, item or mob that does not exist): mode='compose'.
-   Before the first drawing of a conversation, call get_drawing_guide (art rules and complete
-   examples). Then look at 1 or 2 similar game textures with get_vanilla_texture, for style.
-   - Draw with a 'grid' layer and a legend of exact colors ('.' = no paint):
-     {"name": "ruby", "kind": "item", "mode": "compose", "compose": {
-      "legend": {"k": "#4a0f1c", "d": "#8a1c30", "b": "#b3283a", "l": "#e0586a", "w": "#ffc4c4"},
-      "layers": [{"shape": {"type": "grid", "x": 4, "y": 4, "rows": ["..kkkk..", ".klwlbk.",
-      "klwlbbdk", "kllbbbdk", "klbbbddk", "kbbbdddk", ".kbdddk.", "..kkkk.."]}}]}}
-     Every row has the same width; a full face is 16 rows of 16. It comes out as written: no
-     outline, seam or orphan retouching unless 'post' asks for it.
-   - Long or slanted things (blade, handle, rod): a 'band' layer carries a cross-section along an
-     axis, with exact steps and a beveled tip; add a grid on top for the rest. A blade:
-     {"type": "band", "start": [5, 10], "end": [15, 0], "sections": ["klbdk"], "tip": 3}
-     'sections' is what a column reads, top to bottom, in legend characters.
-   - Set "compare_with": "item/diamond_sword" (the closest game texture) to see both side by side
-     in the preview, large and at inventory size.
-   - Set "in_hand": "handheld" (tools, weapons, staffs) or "generated" (other items) to also see
-     the item in the player's hand, in first person and as other players see it. The game uses the
-     same texture there: no second drawing is needed. Long things (staff, spear) look short in the
-     default pose; a larger one, held by the middle: "in_hand": {"parent": "handheld",
-     "thirdperson": {"rotation": [0, -90, 35], "translation": [0, 3.5, 1], "scale": 1.6},
-     "firstperson": {"rotation": [0, -90, 25], "translation": [0, 4, -4], "scale": 1}}. Give the
-     user these numbers: they go in "display" of the item's model in the mod.
-   - A block whose faces differ: compose.faces {"top": [layers], "side": [layers], ...} instead of
-     compose.layers.
-   - Materials and shapes help with backgrounds and large areas:
-     "materials": {"stone": {"color": "#7a7a7a", "pattern": "vanilla:block/cobblestone"}} borrows
-     the light and dark drawing of a game texture (grain: block/oak_planks, metal:
-     block/iron_block); 'noise' gives soft variation; "shades": 1 is the exact color. Paint one
-     with {"shape": {...}, "material": "stone", "shading": "dome"}: fill, rect {x, y, width,
-     height}, ellipse {cx, cy, rx, ry}, polygon {points}, line {points, width}, pixels {points};
-     shading 'bevel' or 'dome' lights the top left. A legend character can name a material too.
-     Layers paint in order; mirror 'x' repeats a layer mirrored; erase: true cuts holes.
-   - The user's image is ALREADY PIXEL ART (visible square pixels): never redraw it by eye. Call
-     import_pixel_art and build on the drawing it returns with a 'sprite' layer; it brings its
-     colors, no legend needed:
-     {"shape": {"type": "sprite", "name": "ogre_club", "straighten": true}}
-     It can take a "box" [x, y, width, height] of the drawing, "straighten" a slanted weapon to 45
-     degrees, "flip", "rotate" (90, 180, 270), move ("x", "y") and change "colors". Put grids on
-     top for the changes the user asks for, and 'erase' layers to cut. An image pasted in the chat
-     is not a file: ask the user to save it and give its path.
-   - Start from a game item: a 'sprite' layer named 'item/mace' has its exact pixels (its rows and
-     legend come in get_vanilla_texture). Change its shape and colors into the user's item.
-   - From any other image: measure its proportions (share of the length and width of each part)
-     and turn them into pixels; size 32 when the features do not fit in 16. Call
-     analyze_reference first; it numbers the image's color groups
-     (ref:0 = largest) and shows them. Then set compose.reference {"path": ..., "colors": N} and
-     use "ref:N" in the legend or as a material color. {"type": "region", "colors": [N, ...]}
-     shapes give the image's parts, fitted to the canvas or to an optional box x/y/width/height:
-     a rough base to draw over with a grid. The preview adds REFERENCE | RESULT and the report
-     'reference_distance'.
-   A NEW MOB: kind='entity' with compose.model = a vanilla model ('iron_golem', 'zombie',
-   'creeper'; list_models gives each part's face rectangles). Layers take "part" (e.g. "head"),
-   "face" (front, back, left, right, top, bottom, 'sides' strip, or 'all') and optional "cube";
-   grids and shapes are then in that face's own coordinates. Paint a material on every part first
-   (no holes), then draw faces and details with grids. A material with emissive: true glows in
-   '<name>_emissive.png'. The preview shows the mob in 3D: FRONT | RIGHT | BACK | 3/4.
-   A mob with a NEW shape: compose.model = {"parts": [...]} instead of a name. Each part has a
-   name, a pivot and boxes {"origin": [x, y, z], "size": [w, h, d]} in pixels (y up, feet at
-   y=0, the mob looks to -z, +x is its right; a zombie is 32 tall, its head 8x8x8). Leave "uv"
-   out: the boxes are placed on the atlas for you. Every entity also gets '<name>.bbmodel'
-   (model_path), which opens in Blockbench with the texture on it.
+Pick by what the user has:
+- A PIXEL ART image (square pixels): import_pixel_art, then a 'sprite' layer with it. Never redraw
+  it by eye. Another image: analyze_reference, measure its proportions and draw.
+- A NEW item or block: mode='compose', 'grid' layers and a legend of exact colors ('.' = no paint):
+  {"name": "ruby", "kind": "item", "mode": "compose", "compose": {
+   "legend": {"k": "#4a0f1c", "d": "#8a1c30", "b": "#b3283a", "l": "#e0586a", "w": "#ffc4c4"},
+   "layers": [{"shape": {"type": "grid", "x": 4, "y": 4, "rows": ["..kkkk..", ".klwlbk.",
+   "klwlbbdk", "kllbbbdk", "klbbbddk", "kbbbdddk", ".kbdddk.", "..kkkk.."]}}]}}
+  Straight or slanted blades and rods: {"type": "band", "start": [5, 10], "end": [15, 0],
+  "sections": ["klbdk"], "tip": 3}. Clubs, horns, bottles: 'taper'. A game item as the start:
+  'sprite' named 'item/mace'. Faces that differ: compose.faces {"top": [...], "side": [...]}.
+  Large areas: "materials", e.g. "pattern": "vanilla:block/cobblestone" borrows the light and dark
+  of a game texture. Glass and ghosts: colors with alpha, '#8040c080'.
+- A VARIANT of a game texture: mode='vanilla' keeps the drawing and changes colors. Ore: texture
+  'block/diamond_ore', base 'block/stone', recolor [{"to": "#d01c3a"}]. Tool: 'item/diamond_sword',
+  recolor [{"source": "<blade color>", "to": ...}]. Mob: kind='entity', 'entity/zombie/zombie';
+  its egg: 'item/zombie_spawn_egg'. Names: list_vanilla_textures.
+- A MOB: kind='entity' and compose.model: a game model (list_models) or new boxes {"parts": [...]};
+  layers take "part" and "face".
+- A Blockbench model (.bbmodel), whole or one part: import_model.
+- An item that is 3D in the hand: kind='item' with compose.model, plus its flat icon.
+- Something that glows, flows or burns: a good still drawing first, then 'animation'.
 
-2. A VARIANT of something that exists: mode='vanilla' recolors a texture of the user's game; the
-   drawing stays exactly the vanilla one:
-   - ore: texture 'block/<x>_ore' (e.g. block/diamond_ore) with base 'block/stone' (or
-     'block/deepslate_<x>_ore' with base 'block/deepslate'), recolor [{"to": "<ore color>"}];
-   - tool or weapon: 'item/diamond_<tool>' with recolor [{"source": "<blade color>", "to": ...}]
-     (take the source color from get_vanilla_texture, so the handle keeps its color);
-   - gem or ingot: 'item/diamond', 'item/emerald', 'item/iron_ingot', ...
-   - mob variant: kind='entity' with texture 'entity/<mob>/<mob>' (e.g. entity/zombie/zombie);
-     one recolor rule per part, with "area": [x, y, width, height] read on the preview's 8 px
-     grid to limit a rule to one region. Its spawn egg is an item: 'item/<mob>_spawn_egg'.
+Look at it better: "compare_with": "item/diamond_sword" puts the closest game texture beside it;
+"in_hand": "handheld" (tools) or "generated" shows it in the player's hand.
 
-Find vanilla names with list_vanilla_textures and look at one with get_vanilla_texture (use them as
-style references for compose too). If the game is not found, ask the user before calling
-download_minecraft (official client from Mojang, ~40 MB).
+Flow: draw -> generate_texture -> LOOK at the preview and compare it with what was asked -> correct
+and generate again while something is wrong -> show the user. A few pixels: patch_texture. When the
+user approves and wants it in the mod: export_texture (PNG, models, blockstate, names); tell them
+its notes. If the game is not found, ask before calling download_minecraft (from Mojang, ~40 MB).
 
-Flow: draw -> generate_texture -> LOOK at the preview and compare it with what the user asked ->
-correct the rows and generate again, as many times as you still see something wrong -> show the
-user. For a few pixels use patch_texture: the edits are kept in the saved spec ('edits'); a new
-spec without them drops them. The PNGs are in the work dir (texture_paths); copy them into
-assets/<modid>/textures/.
-
-Style: 16x16, light from the top left, 2 to 4 shades per material with a hue shift, item edges
-lighter on the top left and darkest on the bottom right (never one black outline), readable
-silhouette, pixels in clusters and not in noise, blocks that tile.
+Style: 16x16 (32 when the features do not fit), light from the top left, 2 to 4 tones per material
+with a hue shift, item edges light on the top left and dark on the bottom right (never one black
+outline), clusters and not noise, blocks that tile.
 """
 
 MAX_LISTED_TEXTURES = 300
