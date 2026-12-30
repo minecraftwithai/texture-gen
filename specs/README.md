@@ -45,12 +45,19 @@ Arquitetura geral: [`../PLAN.md`](../PLAN.md).
 | [033](SPEC-033-linked-parts.md) | Peças ligadas, repetidas e espelhadas | 3 | 020, 021, 030 | — | Review |
 | [034](SPEC-034-whole-part-painting.md) | Pintura da peça inteira | 3 | 022, 033 | — | Review |
 | [035](SPEC-035-ribbed-webs.md) | Lâminas com nervuras | 3 | 022, 028, 033 | — | Review |
+| [036](SPEC-036-minecraft-versions.md) | Versão do Minecraft (1.20.1) | 4 | 010, 016, 031 | — | Review |
+| [037](SPEC-037-block-models.md) | Blocos com modelo | 4 | 021, 031, 033, 036 | — | Review |
+| [038](SPEC-038-plants.md) | Plantas | 4 | 022, 036, 037 | — | Review |
+| [039](SPEC-039-worn-armor.md) | Armadura vestida | 4 | 020, 021, 024, 034, 036 | — | Review |
+| [040](SPEC-040-particles.md) | Partículas | 4 | 022, 026, 029, 036 | — | Review |
+| [041](SPEC-041-gui-pieces.md) | Peças de interface | 4 | 022, 026, 036 | — | Review |
+| [042](SPEC-042-screens.md) | Telas montadas | 4 | 041 | — | Review |
 
 Status possíveis: `Todo` → `In progress` → `Review` → `Done` (ou `Blocked`, com motivo; `Superseded`, com a SPEC que substitui).
 
 ## Ordem sugerida
 `000 → 001 → 002 → 003 → 004 → 007 → 008 → 009 → 005 (stone, ore) → 011 → 013` (**MVP**)
-`→ 016 → 017 → 018 → 019 → 020 → 021 → 022 → 023 → 024 → 025 → 026 → 027 → 028 → 029 → 030 → 031 → 010 → 032 → 033 → 034 → 035 → 012 → 014 → 015` (a 022 substitui a 005 e a 006)
+`→ 016 → 017 → 018 → 019 → 020 → 021 → 022 → 023 → 024 → 025 → 026 → 027 → 028 → 029 → 030 → 031 → 010 → 032 → 033 → 034 → 035 → 036 → 037 → 038 → 039 → 040 → 041 → 042 → 012 → 014 → 015` (a 022 substitui a 005 e a 006)
 
 ## Template
 
