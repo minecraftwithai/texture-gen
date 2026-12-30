@@ -1,6 +1,6 @@
 # SPEC-022 — Desenho livre em grade e fim dos geradores procedurais
 
-- **Status:** Todo
+- **Status:** Review (falta o CA12, manual)
 - **Fase:** 3
 - **Depende de:** SPEC-018, SPEC-019, SPEC-020, SPEC-011, SPEC-013
 - **Substitui:** SPEC-005 (geradores procedurais) e SPEC-006 (formas de item)
@@ -194,23 +194,23 @@ Exemplo (gema 8×8 centrada num item 16×16):
 - `reference`/`convert_image` e os presets de paleta não mudam.
 
 ## Critérios de aceite
-- [ ] CA1 Uma grade com legenda de cores sai pixel a pixel igual ao escrito, em 16, 32 e 64, para qualquer cor opaca
+- [x] CA1 Uma grade com legenda de cores sai pixel a pixel igual ao escrito, em 16, 32 e 64, para qualquer cor opaca
   (inclusive `#ffc4c4`, preto e branco), sem nenhuma opção em `post`.
-- [ ] CA2 Erros de grade acionáveis: larguras diferentes (lista todas), caractere desconhecido (linha e coluna),
+- [x] CA2 Erros de grade acionáveis: larguras diferentes (lista todas), caractere desconhecido (linha e coluna),
   grade maior que a tela ou a face, `material` ou `shading` junto com `grid`, grade vazia.
-- [ ] CA3 A legenda aceita material (com padrão vanilla) e `ref:N`; grade e formas se combinam na ordem das camadas;
+- [x] CA3 A legenda aceita material (com padrão vanilla) e `ref:N`; grade e formas se combinam na ordem das camadas;
   `mirror` e `erase` funcionam com grade.
-- [ ] CA4 `shades=1` pinta a cor exata e, com `emissive`, ela aparece igual em `<nome>_emissive.png`.
-- [ ] CA5 Os `auto` de `post` desligam com grade e ficam como hoje sem ela; um valor explícito prevalece nos dois casos.
+- [x] CA4 `shades=1` pinta a cor exata e, com `emissive`, ela aparece igual em `<nome>_emissive.png`.
+- [x] CA5 Os `auto` de `post` desligam com grade e ficam como hoje sem ela; um valor explícito prevalece nos dois casos.
   Os goldens de `compose` e de entidade não mudam.
-- [ ] CA6 Bloco com `compose.faces` (`top`, `side`, `bottom`) grava um PNG por face e a prévia mostra o cubo certo.
-- [ ] CA7 Grade numa face de mob (`part` + `face`) pinta só aquela face, em molde vanilla e em molde novo.
-- [ ] CA8 `patch_texture` → gerar de novo pelo `.spec.json` devolve os mesmos bytes, com a correção.
-- [ ] CA9 O `.spec.json` reproduz os bytes com materiais fora de ordem alfabética e contorno `darken_base`
+- [x] CA6 Bloco com `compose.faces` (`top`, `side`, `bottom`) grava um PNG por face e a prévia mostra o cubo certo.
+- [x] CA7 Grade numa face de mob (`part` + `face`) pinta só aquela face, em molde vanilla e em molde novo.
+- [x] CA8 `patch_texture` → gerar de novo pelo `.spec.json` devolve os mesmos bytes, com a correção.
+- [x] CA9 O `.spec.json` reproduz os bytes com materiais fora de ordem alfabética e contorno `darken_base`
   (regressão do desempate).
-- [ ] CA10 `describe` e `list_generators` não existem mais no schema nem no MCP; `mode='describe'` dá a mensagem acima;
+- [x] CA10 `describe` e `list_generators` não existem mais no schema nem no MCP; `mode='describe'` dá a mensagem acima;
   não resta import de `core.generators`. O material `noise` gera os mesmos bytes de antes.
-- [ ] CA11 `get_drawing_guide` devolve o guia, e todo exemplo de spec do guia e das instruções valida e gera sem erros.
+- [x] CA11 `get_drawing_guide` devolve o guia, e todo exemplo de spec do guia e das instruções valida e gera sem erros.
 - [ ] CA12 (manual, dev) Numa sessão nova do Claude com o MCP, revisar visualmente, com o usuário: "minério de rubi",
   "espada de obsidiana com cabo dourado", "bloco de grama roxa" (topo e lado) e um item a partir de imagem. Registrar
   prompts e resultados no PR. Cada um precisa ser reconhecível e seguir a descrição.
@@ -233,3 +233,11 @@ um mob em grade, revisados visualmente).
   o desenho fora do controle do Claude.
 - Alternativa descartada: usar o spriteforge como dependência. São poucos trechos de código em comum, e aqui a grade
   precisa conhecer faces, moldes e materiais.
+- **Implementação** (2026-12-29):
+  - Specs antigas guardam `"faces": {}` e `"shape": null` na raiz. Esses campos vazios são ignorados ao carregar;
+    preenchidos, dão a mensagem do `describe`.
+  - `NOT_SEAMLESS` é erro nos blocos sem grade e **aviso** nos desenhados em grade, inclusive com `tiling='none'`
+    explícito: depois de resolvida, a spec não distingue os dois casos.
+  - `outline='darken_base'` não escurece uma cor exata da legenda, que não tem rampa. O contorno deve ser desenhado na
+    grade, ou pedido com `outline='single'`.
+  - Os exemplos do guia rodam nos testes com uma pedra vanilla sintética; com a do jogo, só no CA12.

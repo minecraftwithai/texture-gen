@@ -14,15 +14,15 @@ Uma skill instalável (`skill/SKILL.md` + referências) que leva o Claude a gera
 
 ## Escopo
 - `skill/SKILL.md` (frontmatter `name: texture-gen`, `description` com os gatilhos: "textura minecraft", "minecraft texture", "bloco", "item 16x16", "converter imagem em textura"):
-  1. Decidir o modo: o usuário enviou imagem → referência; só descrição → descrição (gerador de bloco ou template de item).
+  1. Decidir o modo: coisa nova → `compose`, desenhada em grade (com a imagem do usuário como guia, se houver); variante de algo do jogo → `vanilla`; converter uma imagem pronta → `reference`.
   2. Se não houver imagem e o pedido for complexo, **sugerir ao usuário um prompt para a IA geradora** (fundo branco liso, objeto centralizado, vista frontal/lateral, estilo pixel art, sem sombra projetada).
-  3. Consultar `texgen schema` / `texgen generators` quando estiver em dúvida.
+  3. Ler o guia de desenho (`texgen guide`) e consultar `texgen schema` quando estiver em dúvida.
   4. Escrever a spec, rodar `generate`, **abrir a folha de prévia** e o report.
-  5. Avaliar com o checklist (abaixo). Corrigir via spec ou `patch`. No máximo 3 iterações, depois mostrar ao usuário.
+  5. Avaliar com o checklist (abaixo). Corrigir via spec ou `patch`. Repetir enquanto houver algo a corrigir e mostrar ao usuário.
   6. Exportar quando o usuário aprovar.
 - `skill/reference/style-guide.md`: regras de estilo Minecraft (luz no canto superior esquerdo, 3–5 tons por material, hue shift, contorno `darken_base`, sem preto puro, legibilidade da silhueta, densidade de detalhe em 16×16).
 - `skill/reference/review-checklist.md`: silhueta legível? paleta coerente? contraste? pixels soltos? emenda (blocos)? parece vanilla ao lado de blocos/itens vizinhos?
-- `skill/reference/spec-examples/`: de 6 a 10 specs comentadas (stone, ore, planks, log, sword por template, item por referência).
+- `skill/reference/spec-examples/`: de 6 a 10 specs comentadas (bloco, bloco com faces, minério sobre pedra vanilla, espada e mob em grade, item por referência).
 - `skill/reference/prompt-templates.md`: prompts prontos para gerar referências em outra IA, por tipo (item, bloco).
 - Instruções de instalação da skill no Claude Code (cópia/link para `~/.claude/skills/texture-gen`) no README.
 

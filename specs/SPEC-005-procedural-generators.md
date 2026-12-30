@@ -1,6 +1,6 @@
 # SPEC-005 — Geradores procedurais (blocos)
 
-- **Status:** In progress (MVP entregue: registry, ruído, `stone` e `ore`; faltam os demais geradores)
+- **Status:** Superseded pela [SPEC-022](SPEC-022-free-drawing.md): os geradores foram removidos
 - **Fase:** 3
 - **Depende de:** SPEC-002 (testes usam SPEC-008 e SPEC-009)
 - **Pacotes afetados:** `src/texture_gen/core/generators/`, `src/texture_gen/domain/generators.py` (modelos de parâmetros)
