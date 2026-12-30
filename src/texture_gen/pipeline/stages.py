@@ -286,7 +286,7 @@ class Recolor:
 
 @dataclass(frozen=True)
 class Compose:
-    """Paint ``spec.compose`` (SPEC-018) on a ``size × size`` canvas (face ``all``).
+    """Paint ``spec.compose`` (SPEC-018) on a ``size × size`` canvas, once per face (SPEC-022).
 
     Attributes:
         load_vanilla: Reads the vanilla textures of ``'vanilla:'`` patterns.
@@ -315,10 +315,24 @@ class Compose:
             img = colorize(compose_spec, material, shade)
             glow = emissive_layer(compose_spec, material, img)
             return replace(ctx, faces={Face.ALL: img}, emissive=glow)
-        img = compose(
-            compose_spec, spec.size, spec.size, seed=spec.seed, vanilla=vanilla, reference=ctx.guide
-        )
-        return replace(ctx, faces={Face.ALL: img})
+        layers = compose_spec.by_face()
+        faces = {}
+        for face in ordered_faces(layers):
+            try:
+                faces[face] = compose(
+                    layers[face],
+                    spec.size,
+                    spec.size,
+                    seed=spec.seed,
+                    vanilla=vanilla,
+                    reference=ctx.guide,
+                )
+            except SpecError as exc:
+                if face is Face.ALL:
+                    raise
+                msg = f"face '{face}': {exc}"
+                raise SpecError(msg) from exc
+        return replace(ctx, faces=faces)
 
 
 @dataclass(frozen=True)

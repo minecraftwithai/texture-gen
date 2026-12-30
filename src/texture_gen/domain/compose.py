@@ -26,6 +26,7 @@ from pydantic import (
 from texture_gen.domain.base import DomainModel
 from texture_gen.domain.color import SNAKE_CASE, Color
 from texture_gen.domain.model import ModelSpec, PartFace
+from texture_gen.domain.types import Face
 
 PATTERN_PATTERN = r"^(flat|noise|vanilla:(block|item)/[a-z0-9_]+(/[a-z0-9_]+)*)$"
 VANILLA_PATTERN_PREFIX = "vanilla:"
@@ -36,6 +37,7 @@ EMPTY_CELL = "."
 LEGEND_KEY_PATTERN = r"^[!-\-/-~]$"
 """One visible ASCII character other than ``.``."""
 _OPAQUE = 255
+_FACE_COVERAGE = frozenset({Face.TOP, Face.SIDE})
 _HEX_LIKE = re.compile(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})")
 
 # Plain aliases (not ``type``): they stay inline in the JSON Schema, without undocumented $defs.
@@ -366,7 +368,16 @@ class ComposeSpec(DomainModel):
         ),
     )
     layers: tuple[LayerSpec, ...] = Field(
-        min_length=1, description="Layers, painted in order (later ones on top)."
+        default=(),
+        description="Layers, painted in order (later ones on top). Or use 'faces' for a block.",
+    )
+    faces: dict[Face, Annotated[tuple[LayerSpec, ...], Field(min_length=1)]] = Field(
+        default_factory=dict,
+        description=(
+            "Blocks whose faces differ (grass, logs, furnaces): the layers of each face, instead "
+            "of 'layers'. Needs 'all', or both 'top' and 'side'. A specific face overrides "
+            "'all'; 'bottom' falls back to 'top', 'front'/'back' to 'side'."
+        ),
     )
     reference: ReferenceGuide | None = Field(
         default=None,
@@ -396,7 +407,23 @@ class ComposeSpec(DomainModel):
     @property
     def is_drawn(self) -> bool:
         """Whether some layer is a hand-made drawing (``grid``), to be kept as written."""
-        return any(isinstance(layer.shape, Grid) for layer in self.layers)
+        return any(isinstance(layer.shape, Grid) for _, layer in self.named_layers())
+
+    def named_layers(self) -> list[tuple[str, LayerSpec]]:
+        """Every layer with its place in the spec: ``'layers[0]'`` or ``'faces.top[0]'``."""
+        named = [(f"layers[{index}]", layer) for index, layer in enumerate(self.layers)]
+        for face, layers in self.faces.items():
+            named += [(f"faces.{face}[{index}]", layer) for index, layer in enumerate(layers)]
+        return named
+
+    def by_face(self) -> dict[Face, Self]:
+        """One spec with plain ``layers`` per face to paint (``all`` without ``faces``)."""
+        if not self.faces:
+            return {Face.ALL: self}
+        return {
+            face: self.model_copy(update={"layers": layers, "faces": {}})
+            for face, layers in self.faces.items()
+        }
 
     @field_validator("legend", mode="before")
     @classmethod
@@ -433,6 +460,18 @@ class ComposeSpec(DomainModel):
         return value
 
     @model_validator(mode="after")
+    def _layers_xor_faces(self) -> Self:
+        if bool(self.layers) == bool(self.faces):
+            msg = "set exactly one of 'layers' (one drawing) or 'faces' (a block's faces differ)"
+            raise ValueError(msg)
+        missing = _FACE_COVERAGE - self.faces.keys()
+        if self.faces and Face.ALL not in self.faces and missing:
+            names = ", ".join(sorted(f"'{face}'" for face in missing))
+            msg = f"'faces' needs 'all', or both 'top' and 'side' (missing {names})"
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
     def _something_to_paint_with(self) -> Self:
         if not self.materials and not self.legend:
             msg = "set 'legend' (the colors of 'grid' layers) or 'materials' (for shapes), or both"
@@ -453,14 +492,14 @@ class ComposeSpec(DomainModel):
     @model_validator(mode="after")
     def _grids_use_the_legend(self) -> Self:
         known = ", ".join(f"'{key}'" for key in self.legend) or "it is empty"
-        for index, layer in enumerate(self.layers):
+        for where, layer in self.named_layers():
             if not isinstance(layer.shape, Grid) or layer.erase:
                 continue
             for y, row in enumerate(layer.shape.rows):
                 for x, char in enumerate(row):
                     if char != EMPTY_CELL and char not in self.legend:
                         msg = (
-                            f"layers[{index}] uses {char!r} at row {y}, column {x}, which is not "
+                            f"{where} uses {char!r} at row {y}, column {x}, which is not "
                             f"in 'legend' ({known}); use '.' for no paint"
                         )
                         raise ValueError(msg)
@@ -484,9 +523,9 @@ class ComposeSpec(DomainModel):
                     "(the image whose color groups 'ref:N' refers to)"
                 )
                 raise ValueError(msg)
-        for index, layer in enumerate(self.layers):
+        for where, layer in self.named_layers():
             if isinstance(layer.shape, Region):
-                msg = f"layers[{index}] is a 'region' shape, which needs 'reference' (an image)"
+                msg = f"{where} is a 'region' shape, which needs 'reference' (an image)"
                 raise ValueError(msg)
         return self
 
@@ -494,24 +533,24 @@ class ComposeSpec(DomainModel):
     def _parts_need_a_model(self) -> Self:
         if self.model is not None:
             return self
-        for index, layer in enumerate(self.layers):
+        for where, layer in self.named_layers():
             if layer.part is not None:
-                msg = f"layers[{index}] paints part {layer.part!r}, which needs 'model'"
+                msg = f"{where} paints part {layer.part!r}, which needs 'model'"
                 raise ValueError(msg)
         return self
 
     @model_validator(mode="after")
     def _layers_use_known_materials(self) -> Self:
         known = ", ".join(f"'{name}'" for name in self.materials)
-        for index, layer in enumerate(self.layers):
+        for where, layer in self.named_layers():
             if isinstance(layer.shape, Grid):
                 continue
             if layer.material is None and not layer.erase:
-                msg = f"layers[{index}] needs 'material' (one of {known}) or erase: true"
+                msg = f"{where} needs 'material' (one of {known}) or erase: true"
                 raise ValueError(msg)
             if layer.material is not None and layer.material not in self.materials:
                 msg = (
-                    f"layers[{index}] uses material {layer.material!r}, which is not defined: "
+                    f"{where} uses material {layer.material!r}, which is not defined: "
                     f"use one of {known}"
                 )
                 raise ValueError(msg)

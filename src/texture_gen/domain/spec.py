@@ -345,6 +345,9 @@ class TextureSpec(DomainModel):
         if value is not None and not is_entity and value.model is not None:
             msg = "compose.model is only used with kind='entity'; remove it or change the kind"
             raise ValueError(msg)
+        if value is not None and value.faces and info.data.get("kind") is not TextureKind.BLOCK:
+            msg = "compose.faces is only for kind='block'; use compose.layers"
+            raise ValueError(msg)
         return value
 
     @field_validator("faces")

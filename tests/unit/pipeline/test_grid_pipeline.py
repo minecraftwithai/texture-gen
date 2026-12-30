@@ -5,15 +5,21 @@ from typing import Any
 import numpy as np
 import pytest
 
+from conftest import GoldenCheck
 from helpers.compose import GEM_ITEM, STONE_BLOCK
 from helpers.custom_model import crab
-from helpers.entity import single_part
+from helpers.entity import frost_creeper, single_part
 from helpers.grid import (
     BRICK_LEGEND,
     BRICK_ROWS,
     GEM_LEGEND,
     GEM_ROWS,
+    GRASS_BOTTOM,
+    GRASS_LEGEND,
+    GRASS_SIDE,
+    GRASS_TOP,
     drawn,
+    grass_block,
     grid_bricks,
     grid_gem,
 )
@@ -143,3 +149,41 @@ def test_seams_of_a_drawn_block_are_a_warning() -> None:
     issue = next(issue for issue in report.issues if issue.code == "NOT_SEAMLESS")
     assert issue.severity is Severity.WARNING
     assert "border" in (issue.hint or "")
+
+
+# --- faces (CA6) -------------------------------------------------------------------------------
+def test_every_face_is_painted_with_its_own_layers() -> None:
+    ctx = run(grass_block())
+    assert list(ctx.faces) == [Face.TOP, Face.BOTTOM, Face.SIDE]
+    for face, rows in ((Face.TOP, GRASS_TOP), (Face.SIDE, GRASS_SIDE), (Face.BOTTOM, GRASS_BOTTOM)):
+        assert np.array_equal(ctx.faces[face], drawn(rows, GRASS_LEGEND, 16))
+
+
+def test_a_painting_error_names_the_face() -> None:
+    data = grass_block()
+    side = [{"shape": {"type": "grid", "rows": ["g" * 17]}}]
+    data["compose"]["faces"] = data["compose"]["faces"] | {"side": side}
+    with pytest.raises(GenerationError, match=r"face 'side': layers\[0\].*17x1"):
+        run(data)
+
+
+def test_golden_block_with_faces(golden: GoldenCheck) -> None:
+    preview = run(grass_block()).preview
+    assert preview is not None
+    golden("compose/purple_grass_preview", preview)
+
+
+def test_golden_drawn_item(golden: GoldenCheck) -> None:
+    preview = run(grid_gem()).preview
+    assert preview is not None
+    golden("compose/ruby_grid_preview", preview)
+
+
+def test_golden_mob_with_a_drawn_face(golden: GoldenCheck) -> None:
+    data = frost_creeper()
+    data["compose"]["legend"] = GEM_LEGEND
+    face = {"part": "head", "face": "front", "shape": {"type": "grid", "rows": FACE_ROWS}}
+    data["compose"]["layers"] = [*data["compose"]["layers"][:7], face]
+    preview = run(data).preview
+    assert preview is not None
+    golden("entity/drawn_creeper_preview", preview)

@@ -78,3 +78,31 @@ def drawn(rows: list[str], legend: dict[str, str], size: int, x: int = 0, y: int
             if char != ".":
                 img[y + dy, x + dx] = (*bytes.fromhex(legend[char][1:]), 255)
     return img
+
+
+GRASS_LEGEND = {"g": "#7a3fb0", "h": "#9a5fd0", "j": "#5c2c8a", "e": "#79553a", "f": "#5e402b"}
+GRASS_TOP = ["ghggjggh" * 2, "gjgghggg" * 2] * 8
+GRASS_SIDE = ["ghggjggh" * 2, "gjgghggg" * 2, "gejgfgeg" * 2, *["eeefeeee" * 2, "efeeeefe" * 2] * 6,
+              "eeeeefee" * 2]  # fmt: skip
+GRASS_BOTTOM = ["eeefeeee" * 2, "efeeeefe" * 2] * 8
+
+
+def _grid_layer(rows: list[str]) -> list[dict[str, Any]]:
+    return [{"shape": {"type": "grid", "rows": rows}}]
+
+
+def grass_block(**changes: Any) -> dict[str, Any]:
+    """A purple grass block with a different drawing on top, sides and bottom."""
+    return {
+        "name": "purple_grass",
+        "kind": "block",
+        "mode": "compose",
+        "compose": {
+            "legend": GRASS_LEGEND,
+            "faces": {
+                "top": _grid_layer(GRASS_TOP),
+                "side": _grid_layer(GRASS_SIDE),
+                "bottom": _grid_layer(GRASS_BOTTOM),
+            },
+        },
+    } | changes
