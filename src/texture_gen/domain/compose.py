@@ -393,6 +393,11 @@ class ComposeSpec(DomainModel):
         ),
     )
 
+    @property
+    def is_drawn(self) -> bool:
+        """Whether some layer is a hand-made drawing (``grid``), to be kept as written."""
+        return any(isinstance(layer.shape, Grid) for layer in self.layers)
+
     @field_validator("legend", mode="before")
     @classmethod
     def _legend_values(cls, value: Any) -> Any:

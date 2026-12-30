@@ -5,13 +5,22 @@ from typing import Any
 import numpy as np
 import pytest
 
+from helpers.compose import GEM_ITEM, STONE_BLOCK
 from helpers.custom_model import crab
 from helpers.entity import single_part
-from helpers.grid import GEM_LEGEND
+from helpers.grid import (
+    BRICK_LEGEND,
+    BRICK_ROWS,
+    GEM_LEGEND,
+    GEM_ROWS,
+    drawn,
+    grid_bricks,
+    grid_gem,
+)
 from texture_gen.core.model import face_rects, get_model, resolve_model
 from texture_gen.domain.model import CubeFace
 from texture_gen.domain.spec import TextureSpec
-from texture_gen.domain.types import Face
+from texture_gen.domain.types import Face, Severity
 from texture_gen.errors import GenerationError
 from texture_gen.infra.image_io import load_image
 from texture_gen.pipeline import PipelineContext, build_pipeline, resolve_spec, start_context
@@ -84,3 +93,53 @@ def test_an_exact_emissive_color_glows_as_written() -> None:
     assert ctx.emissive is not None
     lit = ctx.emissive[ctx.emissive[..., 3] > 0]
     assert lit.tolist() == [[0xF4, 0xFF, 0xF8, 255]] * 2
+
+
+# --- automatic retouching (CA1 and CA5) --------------------------------------------------------
+@pytest.mark.parametrize("size", [16, 32, 64])
+def test_an_item_comes_out_as_drawn_with_the_default_post(size: int) -> None:
+    ctx = run(grid_gem(size=size))
+    assert np.array_equal(ctx.faces[Face.ALL], drawn(GEM_ROWS, GEM_LEGEND, size, 4, 4))
+
+
+def test_a_block_comes_out_as_drawn_with_the_default_post() -> None:
+    ctx = run(grid_bricks())
+    assert np.array_equal(ctx.faces[Face.ALL], drawn(BRICK_ROWS, BRICK_LEGEND, 16))
+    post = ctx.spec.post
+    assert (post.tiling, post.outline, post.remove_orphans) == ("none", "none", False)
+
+
+def test_without_a_grid_the_automatic_retouching_stays() -> None:
+    item = resolve_spec(TextureSpec.model_validate(GEM_ITEM)).post
+    assert (item.tiling, item.outline, item.remove_orphans) == ("none", "darken_base", True)
+    block = resolve_spec(TextureSpec.model_validate(STONE_BLOCK)).post
+    assert (block.tiling, block.outline, block.remove_orphans) == ("seamless", "none", True)
+
+
+def test_explicit_retouching_wins_over_the_grid() -> None:
+    post = {"tiling": "seamless", "outline": "darken_base", "remove_orphans": True}
+    resolved = resolve_spec(TextureSpec.model_validate(grid_bricks(post=post))).post
+    assert (resolved.tiling, resolved.outline, resolved.remove_orphans) == (
+        "seamless", "darken_base", True,
+    )  # fmt: skip
+    off = {"remove_orphans": False}
+    assert not resolve_spec(
+        TextureSpec.model_validate(GEM_ITEM | {"post": off})
+    ).post.remove_orphans
+
+
+def test_resolving_twice_changes_nothing() -> None:
+    once = resolve_spec(TextureSpec.model_validate(grid_bricks()))
+    assert resolve_spec(once) == once
+
+
+def test_seams_of_a_drawn_block_are_a_warning() -> None:
+    """The validation still tells, but a framed block may want its border: it is not an error."""
+    rows = ["w" * 16 if y < 8 else "k" * 16 for y in range(16)]
+    data = grid_bricks()
+    data["compose"]["layers"][0]["shape"]["rows"] = rows
+    report = run(data).report
+    assert report is not None
+    issue = next(issue for issue in report.issues if issue.code == "NOT_SEAMLESS")
+    assert issue.severity is Severity.WARNING
+    assert "border" in (issue.hint or "")

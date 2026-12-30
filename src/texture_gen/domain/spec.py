@@ -126,7 +126,10 @@ class PostSpec(DomainModel):
 
     tiling: Literal["auto", "none", "seamless"] = Field(
         default="auto",
-        description="Make the texture tile without seams. 'auto': seamless for blocks only.",
+        description=(
+            "Make the texture tile without seams. 'auto': seamless for blocks only, and off when "
+            "the texture is drawn with a 'grid' layer (it stays as written)."
+        ),
     )
     light_direction: LightDirection = Field(
         default=LightDirection.TOP_LEFT, description="Light direction for shading."
@@ -141,7 +144,8 @@ class PostSpec(DomainModel):
         default="auto",
         description=(
             "Item outline. 'darken_base': darkest shade of the inner neighbor; 'single': "
-            "'outline_color'. 'auto': 'darken_base' for items, 'none' for blocks."
+            "'outline_color'. 'auto': 'darken_base' for items; 'none' for blocks and for "
+            "textures drawn with a 'grid' layer."
         ),
     )
     outline_color: Color | None = Field(
@@ -149,8 +153,12 @@ class PostSpec(DomainModel):
         validate_default=True,
         description="Outline color, required when outline='single'. Avoid pure black.",
     )
-    remove_orphans: bool = Field(
-        default=True, description="Recolor isolated pixels to match their neighbors."
+    remove_orphans: bool | Literal["auto"] = Field(
+        default="auto",
+        description=(
+            "Recolor isolated pixels to match their neighbors. 'auto': on, except for textures "
+            "drawn with a 'grid' layer."
+        ),
     )
     clamp: bool = Field(
         default=True, description="Snap every pixel to the palette as the last step."
