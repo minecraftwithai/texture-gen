@@ -8,8 +8,15 @@ Cross-field rules are field validators on the dependent field, so errors point a
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import Field, ValidationInfo, field_validator, model_validator
+from pydantic import (
+    Field,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
+from texture_gen.domain.animation import Animation, frame_compose
 from texture_gen.domain.base import DomainModel
 from texture_gen.domain.color import SNAKE_CASE, Color, PaletteSpec
 from texture_gen.domain.compose import ComposeSpec
@@ -23,6 +30,13 @@ MODID_PATTERN = r"^[a-z0-9_.-]+$"
 COMPARE_PATTERN = r"^(block|item)/[a-z0-9_]+(/[a-z0-9_]+)*$"
 _REMOVED_MODE = "describe"
 _REMOVED_FIELDS = ("faces", "shape")
+
+
+def _first_message(exc: ValueError) -> str:
+    """The message of a nested validation, without the wrapping of Pydantic."""
+    if isinstance(exc, ValidationError):
+        return str(exc.errors()[0]["msg"]).removeprefix("Value error, ")
+    return str(exc)
 
 
 def _check_entity_prefix(field: str, texture: str, kind: TextureKind) -> None:
@@ -217,6 +231,15 @@ class TextureSpec(DomainModel):
     )
     palette: PaletteSpec = Field(default_factory=PaletteSpec, description="Allowed colors.")
     post: PostSpec = Field(default_factory=PostSpec, description="Post-processing.")
+    animation: Animation | Literal["vanilla"] | None = Field(
+        default=None,
+        description=(
+            "Items and blocks that move, like the game's lava, fire and sea lantern. 'vanilla' "
+            "(with mode='vanilla'): keep every frame and the timing of the game's texture. An "
+            "object: drawn 'frames' or calculated 'effects', e.g. {'effects': [{'type': 'pulse', "
+            "'colors': ['g']}], 'count': 8, 'frametime': 3}. Null: a still texture."
+        ),
+    )
     compare_with: str | None = Field(
         default=None,
         pattern=COMPARE_PATTERN,
@@ -313,6 +336,41 @@ class TextureSpec(DomainModel):
             _check_entity_prefix("texture", value.texture, kind)
             if value.base is not None:
                 _check_entity_prefix("base", value.base, kind)
+        return value
+
+    @field_validator("animation")
+    @classmethod
+    def _animation_matches_mode(
+        cls, value: Animation | str | None, info: ValidationInfo
+    ) -> Animation | str | None:
+        if value is None:
+            return value
+        if info.data.get("kind") is TextureKind.ENTITY:
+            msg = (
+                "'animation' is for items and blocks: the game does not animate mob textures "
+                "(a mob moves with its model)"
+            )
+            raise ValueError(msg)
+        mode = info.data.get("mode")
+        if isinstance(value, str):
+            if mode is not Mode.VANILLA:
+                msg = (
+                    "animation='vanilla' keeps the frames of a game texture: it needs "
+                    "mode='vanilla'. Use an object with 'frames' or 'effects'"
+                )
+                raise ValueError(msg)
+            return value
+        if value.frames and mode is not Mode.COMPOSE:
+            msg = "animation.frames are drawn over compose.layers: use mode='compose', or 'effects'"
+            raise ValueError(msg)
+        compose = info.data.get("compose")
+        if compose is not None:
+            for index, frame in enumerate(value.frames):
+                try:
+                    frame_compose(compose, frame)
+                except ValueError as exc:
+                    msg = f"frames[{index}]: {_first_message(exc)}"
+                    raise ValueError(msg) from exc
         return value
 
     @field_validator("compare_with")

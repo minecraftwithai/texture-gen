@@ -87,6 +87,11 @@ class VanillaTextureInfo(DomainModel):
     texture: str = Field(description="Texture name, e.g. 'block/diamond_ore'.")
     version: str = Field(description="Minecraft version it was read from.")
     size: int = Field(ge=1, description="Side in pixels (first frame for animations).")
+    frames: int = Field(
+        default=1,
+        ge=1,
+        description="Frames when the game animates it (animation='vanilla' recolors them all).",
+    )
     colors: tuple[ColorCount, ...] = Field(description="Opaque colors, most used first.")
     drawing: Sprite | None = Field(
         default=None, description="Its pixels as text (blocks and items up to 32 pixels)."

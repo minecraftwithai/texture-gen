@@ -151,6 +151,8 @@ def _summary(result: TextureResult) -> str:
         "texture_paths": [str(path) for path in result.texture_paths],
         "preview_path": str(result.preview_paths[0]),
     }
+    if result.animation_path is not None:
+        summary["animation_path"] = str(result.animation_path)
     if result.model_path is not None:
         summary["model_path"] = str(result.model_path)
     return json.dumps(summary, ensure_ascii=False)

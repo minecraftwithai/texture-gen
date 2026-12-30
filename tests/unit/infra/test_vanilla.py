@@ -40,6 +40,15 @@ def test_reads_a_texture(dirs: tuple[Path, Path]) -> None:
     assert np.array_equal(img, fake_ore())
 
 
+def test_a_tall_texture_is_not_an_animation(tmp_path: Path) -> None:
+    witch = np.zeros((128, 64, 4), dtype=np.uint8)
+    witch[100:, :] = 255
+    install(tmp_path, "1.21.4", "2024", data=jar_bytes({"entity/witch/witch": witch}))
+    library = VanillaLibrary(tmp_path, tmp_path / "cache")
+    np.testing.assert_array_equal(library.read_texture("entity/witch/witch"), witch)
+    assert library.read_animation("entity/witch/witch") is None
+
+
 def test_animated_textures_give_the_first_frame(dirs: tuple[Path, Path]) -> None:
     install(dirs[0], "1.0", "2020-01-01T00:00:00+00:00")
     assert np.array_equal(_library(dirs).read_texture("block/sea_lantern"), fake_stone())

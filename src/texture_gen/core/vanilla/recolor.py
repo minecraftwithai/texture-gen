@@ -45,10 +45,10 @@ def candidate_mask(img: RGBAImage, base: RGBAImage | None = None) -> Mask:
     visible = img[..., 3] > 0
     if base is None:
         return visible
-    if base.shape != img.shape:
+    if base.shape != img.shape[-3:]:
         msg = (
             f"the vanilla 'base' is {base.shape[1]}x{base.shape[0]} but the texture is "
-            f"{img.shape[1]}x{img.shape[0]}: pick a base of the same size (e.g. 'block/stone')"
+            f"{img.shape[-2]}x{img.shape[-3]}: pick a base of the same size (e.g. 'block/stone')"
         )
         raise SpecError(msg)
     return visible & np.any(img != base, axis=-1)
@@ -60,7 +60,7 @@ def area_mask(shape: tuple[int, ...], area: Area | None) -> Mask:
     Raises:
         SpecError: If the rectangle goes past the texture (the message gives its size).
     """
-    height, width = shape[:2]
+    height, width = shape[-3:-1]
     mask = np.zeros((height, width), dtype=bool)
     if area is None:
         mask[...] = True
@@ -154,7 +154,8 @@ def recolor(
     A rule with ``area`` only looks inside that rectangle.
 
     Args:
-        img: The vanilla texture, RGBA.
+        img: The vanilla texture, RGBA ``(H, W, 4)``, or its frames ``(N, H, W, 4)``: they move
+            as one group, so a color is the same in every frame.
         rules: Recolor rules.
         base: Texture ``img`` is drawn over (e.g. stone under an ore), or ``None``.
 

@@ -113,6 +113,23 @@ A layer: `{"shape": {"type": "sprite", "name": "ogre_club", "straighten": true}}
 - Small corrections: a `grid` on top, or `patch_texture`. Cut with `"erase": true`.
 - More than 16 pixels: `size` 32. Never squeeze it into 16; that is a different drawing.
 
+### Things that move: `animation`
+
+Items and blocks only (a mob moves with its model). The still drawing must be good first: animate
+it in a second step.
+
+- A game texture that already moves (lava, fire, water, prismarine, magma): `mode: "vanilla"` with
+  `"animation": "vanilla"` recolors every frame and keeps the game's timing. Best for "blue lava".
+- Calculated `effects`, over your drawing: `pulse` (`colors`: only the glowing characters),
+  `shine` (a glint across metal or a gem; `rest: 40` makes it wait 2 seconds between glints),
+  `scroll` (`y: 1` flows down; the drawing must tile), `flicker` (flames; `area` keeps the stick
+  still). `"animation": {"effects": [{"type": "pulse", "colors": ["g", "h"], "amount": 0.2}],
+  "count": 8, "frametime": 3, "interpolate": true}`.
+- Drawn `frames`: each one paints its `layers` over the base (`"replace": true`: without the base).
+  2 to 4 frames are enough for an eye that blinks or a lever; `pingpong` plays them back.
+- Calm things are slow (`frametime` 4 to 10), fire and sparks fast (2 or 3). Subtle beats strong:
+  the player sees it all day. Look at the row of frames, and send the user the GIF.
+
 ## 5. Looking at the preview (every time)
 
 - Set `"compare_with": "item/netherite_sword"` (or the closest game texture, `block/...` for a

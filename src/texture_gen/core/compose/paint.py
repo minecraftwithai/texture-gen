@@ -115,6 +115,16 @@ def compose_palette(spec: ComposeSpec) -> Palette:
     return Palette(ramps=tuple(tuple(color.solid for color in ramp) for ramp in ramps))
 
 
+def paint_tones(spec: ComposeSpec) -> dict[str, tuple[tuple[int, int, int], ...]]:
+    """The solid colors each legend character and each material paints (SPEC-029)."""
+    ramps = {
+        name: tuple(color.rgba[:3] for color in material_ramp(material))
+        for name, material in paint_materials(spec).items()
+    }
+    materials = {name: ramps[name] for name in spec.materials}
+    return {**materials, **{key: ramps[_paint_name(paint)] for key, paint in spec.legend.items()}}
+
+
 def mirrored(mask: Mask, mirror: str) -> Mask:
     """``mask`` plus its mirror image (``'x'``: left-right, ``'y'``: top-bottom)."""
     match mirror:

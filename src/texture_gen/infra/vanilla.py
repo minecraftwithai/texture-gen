@@ -20,6 +20,7 @@ from urllib.parse import urlparse
 import numpy as np
 from PIL import Image, UnidentifiedImageError
 
+from texture_gen.domain.animation import Strip, Timing
 from texture_gen.domain.types import RGBAImage
 from texture_gen.domain.vanilla import VanillaDownload
 from texture_gen.errors import VanillaError
@@ -98,11 +99,19 @@ def _read_json(path: Path) -> dict[str, Any]:
     return data
 
 
-def _first_frame(img: RGBAImage) -> RGBAImage:
+def _strip(img: RGBAImage, section: dict[str, Any]) -> Strip | None:
+    """The frames of an image, cut as the game does; ``None`` when there is only one."""
     height, width = img.shape[:2]
-    if height > width and height % width == 0:
-        return img[:width].copy()
-    return img
+    side = min(height, width)
+    frame_height, frame_width = int(section.get("height", side)), int(section.get("width", side))
+    frames = tuple(
+        img[y : y + frame_height, x : x + frame_width].copy()
+        for y in range(0, height - frame_height + 1, frame_height)
+        for x in range(0, width - frame_width + 1, frame_width)
+    )
+    if len(frames) < 2:  # noqa: PLR2004
+        return None
+    return Strip(frames, Timing.from_mcmeta(section, len(frames)))
 
 
 class VanillaLibrary:
@@ -223,6 +232,31 @@ class VanillaLibrary:
         Raises:
             VanillaError: Missing version or texture (with similar names), or unreadable PNG.
         """
+        img, strip = self._read(texture, version)
+        return img if strip is None else strip.frames[0]
+
+    def read_animation(self, texture: str, version: str | None = None) -> Strip | None:
+        """The frames and timing of a texture the game animates; ``None`` for a still one.
+
+        Args:
+            texture: Name like ``block/lava_still``.
+            version: Minecraft version; null for the newest installed release.
+
+        Raises:
+            VanillaError: Same as :meth:`read_texture`.
+        """
+        return self._read(texture, version)[1]
+
+    def _read(self, texture: str, version: str | None) -> tuple[RGBAImage, Strip | None]:
+        """The whole image of a texture and, if the game animates it, its frames.
+
+        Args:
+            texture: Name like ``block/diamond_ore``.
+            version: Minecraft version; null for the newest installed release.
+
+        Raises:
+            VanillaError: Missing version or texture (with similar names), or unreadable PNG.
+        """
         installed = self._installed(version)
         entry = f"{TEXTURES_PREFIX}{texture}.png"
         with zipfile.ZipFile(installed.jar) as jar:
@@ -241,13 +275,17 @@ class VanillaLibrary:
                     "Search with list_vanilla_textures"
                 )
                 raise VanillaError(msg) from None
+            meta = f"{entry}.mcmeta"
+            section = None
+            if meta in jar.namelist():
+                section = json.loads(jar.read(meta)).get("animation")
         try:
             with Image.open(io.BytesIO(data)) as opened:
                 rgba = np.array(opened.convert("RGBA"), dtype=np.uint8)
         except (UnidentifiedImageError, OSError) as exc:
             msg = f"vanilla texture {texture!r} of Minecraft {installed.id} cannot be decoded"
             raise VanillaError(msg) from exc
-        return _first_frame(rgba)
+        return rgba, None if section is None else _strip(rgba, section)
 
     # ------------------------------------------------------------------ download
 

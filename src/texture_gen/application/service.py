@@ -7,16 +7,23 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
 
+import numpy as np
 from pydantic import ValidationError
 
-from texture_gen.application.layout import TextureFiles, sidecar_candidates, spec_json
+from texture_gen.application.layout import (
+    TextureFiles,
+    mcmeta_file,
+    sidecar_candidates,
+    spec_json,
+)
 from texture_gen.application.ports import Exporter
+from texture_gen.core.animation import is_still
 from texture_gen.core.color.presets import get_preset, list_presets
 from texture_gen.core.compose import vanilla_patterns
 from texture_gen.core.model import list_models, model_info, resolve_model, to_bbmodel
 from texture_gen.core.patch import apply_patch
 from texture_gen.core.preprocess import list_removers, prepare_reference, register_remover
-from texture_gen.core.preview import block_sheet, entity_sheet, item_sheet
+from texture_gen.core.preview import block_sheet, entity_sheet, gif_frames, item_sheet
 from texture_gen.core.reference import analysis_sheet, cluster_colors
 from texture_gen.core.sprite import (
     expand_sprites,
@@ -26,6 +33,7 @@ from texture_gen.core.sprite import (
 )
 from texture_gen.core.validation import ValidationContext, validate
 from texture_gen.core.vanilla import color_counts
+from texture_gen.domain.animation import Animation, frame_compose
 from texture_gen.domain.catalog import PaletteInfo
 from texture_gen.domain.color import SNAKE_CASE
 from texture_gen.domain.export import ExportResult
@@ -43,7 +51,7 @@ from texture_gen.domain.vanilla import (
     VanillaTextureList,
 )
 from texture_gen.errors import ExportError, GenerationError, SpecError
-from texture_gen.infra.image_io import load_image, save_png
+from texture_gen.infra.image_io import load_image, save_gif, save_png
 from texture_gen.infra.rembg_remover import RembgRemover
 from texture_gen.infra.vanilla import VanillaLibrary
 from texture_gen.pipeline import (
@@ -136,11 +144,16 @@ class TextureService:
             ExportError: A file cannot be written.
         """
         resolved = resolve_spec(self._pin_compose(self._pin_vanilla(self._expand(spec))))
+        return self._make(resolved, TextureFiles(self._workdir / resolved.name, resolved.name))
+
+    def _make(self, resolved: TextureSpec, files: TextureFiles) -> TextureResult:
         pipeline = build_pipeline(
-            resolved, load_image=load_image, load_vanilla=self._vanilla.read_texture
+            resolved,
+            load_image=load_image,
+            load_vanilla=self._vanilla.read_texture,
+            load_animation=self._vanilla.read_animation,
         )
         ctx = pipeline.run(start_context(resolved))
-        files = TextureFiles(self._workdir / resolved.name, resolved.name)
         return self._write(files, resolved, ctx, files.faces(resolved))
 
     def convert(
@@ -184,7 +197,8 @@ class TextureService:
     ) -> TextureResult:
         """Edit pixels of a generated texture, then refresh its preview, report and spec file.
 
-        The edits are added to ``edits`` in the spec file, so generating it again keeps them.
+        The edits are added to ``edits`` in the spec file, so generating it again keeps them. An
+        animated texture is made again, with the edits on the drawing of every frame.
 
         Args:
             texture: A face PNG made by :meth:`generate` (it is overwritten).
@@ -204,9 +218,12 @@ class TextureService:
         paths = files.faces(resolved)
         face = self._face_of(texture, paths)
         faces = {key: _read_texture(path) for key, path in paths.items()}
-        faces[face] = apply_patch(faces[face], edits)
         saved = (*resolved.edits.get(face, ()), *edits)
         resolved = resolved.model_copy(update={"edits": {**resolved.edits, face: saved}})
+        if resolved.animation is not None:
+            apply_patch(np.zeros((resolved.size, resolved.size, 4), dtype=np.uint8), edits)
+            return self._make(resolved, files)
+        faces[face] = apply_patch(faces[face], edits)
         start = replace(start_context(resolved), faces=faces)
         review = build_review_pipeline(
             resolved, load_image=load_image, load_vanilla=self._vanilla.read_texture
@@ -376,6 +393,7 @@ class TextureService:
         """
         resolved = self._vanilla.resolve_version(version)
         img = self._vanilla.read_texture(texture, resolved)
+        strip = self._vanilla.read_animation(texture, resolved)
         if texture.startswith(ENTITY_PREFIX):
             sheet = entity_sheet(img)
         elif texture.startswith("item/"):
@@ -388,6 +406,7 @@ class TextureService:
             texture=texture,
             version=resolved,
             size=max(img.shape[:2]),
+            frames=1 if strip is None else len(strip.frames),
             colors=tuple(color_counts(img)),
             drawing=self._vanilla_sprite(texture, img),
             preview_path=preview,
@@ -417,7 +436,21 @@ class TextureService:
             return sprite_from_pixels(name, self._vanilla.read_texture(name, version))
 
         compose = expand_sprites(spec.compose, spec.size, load)
-        return spec if compose is spec.compose else spec.model_copy(update={"compose": compose})
+        animation = spec.animation
+        if isinstance(animation, Animation):
+            frames = []
+            for frame in animation.frames:  # each one may add colors to the shared legend
+                own = expand_sprites(
+                    frame_compose(compose, frame.model_copy(update={"replace": False})),
+                    spec.size,
+                    load,
+                )
+                compose = compose.model_copy(update={"legend": own.legend})
+                layers = own.layers[len(compose.layers) :]
+                faces = {face: own.faces[face][len(compose.faces[face]) :] for face in frame.faces}
+                frames.append(frame.model_copy(update={"layers": layers, "faces": faces}))
+            animation = animation.model_copy(update={"frames": tuple(frames)})
+        return spec.model_copy(update={"compose": compose, "animation": animation})
 
     def _saved_sprite(self, name: str) -> Sprite:
         folder = self._workdir / SPRITES
@@ -479,8 +512,27 @@ class TextureService:
         files: TextureFiles, spec: TextureSpec, ctx: PipelineContext, paths: dict[Face, Path]
     ) -> TextureResult:
         report, preview = _finished(ctx)
+        moving = {face: own for face, own in ctx.frames.items() if not is_still(own)}
         for face, path in paths.items():
-            save_png(ctx.faces[face], path)
+            meta = mcmeta_file(path)
+            if face in moving and ctx.timing is not None:
+                save_png(np.concatenate(moving[face]), path)
+                data = ctx.timing.to_mcmeta(len(moving[face]))
+                _write_text(meta, json.dumps(data, indent=2) + "\n")
+            else:
+                save_png(ctx.faces[face], path)
+                meta.unlink(missing_ok=True)  # left by an animated version, it breaks a still one
+        animation_path = None
+        if moving and ctx.timing is not None:
+            images, durations = gif_frames(
+                {str(face): own for face, own in moving.items()},
+                ctx.timing,
+                tiled=spec.kind is TextureKind.BLOCK,
+            )
+            save_gif(images, durations, files.gif)
+            animation_path = files.gif
+        else:
+            files.gif.unlink(missing_ok=True)
         written = tuple(paths.values())
         if ctx.emissive is not None:
             save_png(ctx.emissive, files.emissive)
@@ -498,6 +550,7 @@ class TextureService:
             texture_paths=written,
             preview_paths=(files.preview,),
             report=report,
+            animation_path=animation_path,
             model_path=model_path,
         )
 

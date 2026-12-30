@@ -110,7 +110,10 @@ def jar_bytes(textures: dict[str, RGBAImage] | None = None) -> bytes:
         jar.writestr("version.json", "{}")
         for name, img in textures.items():
             jar.writestr(f"assets/minecraft/textures/{name}.png", png_bytes(img))
-        jar.writestr("assets/minecraft/textures/block/sea_lantern.png.mcmeta", "{}")
+        jar.writestr(
+            "assets/minecraft/textures/block/sea_lantern.png.mcmeta",
+            json.dumps({"animation": {"frametime": 5, "frames": [0, {"index": 1, "time": 9}]}}),
+        )
     return buffer.getvalue()
 
 

@@ -1,9 +1,20 @@
 """The pipeline stages: thin wrappers that call ``core`` with values from the context."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+import numpy as np
+
+from texture_gen.core.animation import (
+    RGB,
+    animation_issues,
+    apply_effects,
+    is_still,
+    merge_frame_reports,
+    pulse_mask,
+    still_issue,
+)
 from texture_gen.core.color import resolve_palette
 from texture_gen.core.color.quantize import ALPHA_THRESHOLD
 from texture_gen.core.compose import (
@@ -12,6 +23,7 @@ from texture_gen.core.compose import (
     compose_maps,
     compose_palette,
     emissive_layer,
+    paint_tones,
     resolve_references,
     vanilla_patterns,
 )
@@ -35,6 +47,7 @@ from texture_gen.core.preview import (
     comparison_row,
     compose_sheet,
     entity_panels,
+    frames_row,
     game_row,
     item_panels,
     upscale,
@@ -45,6 +58,7 @@ from texture_gen.core.preview.model3d import model_scale, model_views, render_mo
 from texture_gen.core.reference import cluster_colors, fit_display
 from texture_gen.core.validation import ValidationContext, validate
 from texture_gen.core.vanilla import recolor
+from texture_gen.domain.animation import Animation, Frame, Pulse, Strip, frame_compose
 from texture_gen.domain.color import Palette
 from texture_gen.domain.compose import ComposeSpec
 from texture_gen.domain.model import ModelSpec
@@ -54,11 +68,14 @@ from texture_gen.domain.types import Face, Mode, RGBAImage, Severity, TextureKin
 from texture_gen.domain.vanilla import VanillaSpec
 from texture_gen.errors import GenerationError, SpecError
 from texture_gen.pipeline.context import PipelineContext
+from texture_gen.pipeline.stage import Stage
 
 type ImageLoader = Callable[[Path], RGBAImage]
 """Reads a reference image file (injected by the application: the pipeline does no I/O)."""
 type VanillaLoader = Callable[[str, str | None], RGBAImage]
 """Reads a vanilla texture by name and Minecraft version (injected by the application)."""
+type AnimationLoader = Callable[[str, str | None], Strip | None]
+"""Reads the frames of a vanilla texture, if the game animates it (injected as well)."""
 
 _FACE_INDEX = {face: index for index, face in enumerate(Face)}
 _MAIN_FACES = (Face.ALL, Face.SIDE)
@@ -219,15 +236,24 @@ def no_vanilla(texture: str, version: str | None) -> RGBAImage:
     raise SpecError(msg)
 
 
+def no_animation(texture: str, version: str | None) -> Strip | None:
+    """Animation loader used when none is configured: every texture is still."""
+    return None
+
+
 @dataclass(frozen=True)
 class LoadVanilla:
     """Read the vanilla texture (and its base) of ``spec.vanilla`` into ``source``/``base``.
 
+    With ``animation='vanilla'`` its frames and timing go to ``frames``/``timing`` (SPEC-029).
+
     Attributes:
         load_vanilla: Reads a texture by name and Minecraft version.
+        load_animation: Reads the frames of a texture the game animates.
     """
 
     load_vanilla: VanillaLoader = no_vanilla
+    load_animation: AnimationLoader = no_animation
     name: str = "load_vanilla"
 
     def __call__(self, ctx: PipelineContext) -> PipelineContext:
@@ -242,7 +268,19 @@ class LoadVanilla:
             )
             raise SpecError(msg)
         base = None if vanilla.base is None else self.load_vanilla(vanilla.base, vanilla.version)
-        return replace(ctx, source=source, base=base)
+        ctx = replace(ctx, source=source, base=base)
+        strip = self.load_animation(vanilla.texture, vanilla.version)
+        if strip is not None:
+            ctx = replace(ctx, vanilla_frames=len(strip.frames))
+        if ctx.spec.animation != "vanilla":
+            return ctx
+        if strip is None:
+            msg = (
+                f"the game does not animate {vanilla.texture!r}: use an object with 'effects' in "
+                "'animation', or a texture with frames (block/lava_still, block/sea_lantern)"
+            )
+            raise SpecError(msg)
+        return replace(ctx, frames={Face.ALL: strip.frames}, timing=strip.timing)
 
 
 @dataclass(frozen=True)
@@ -254,6 +292,9 @@ class Recolor:
     def __call__(self, ctx: PipelineContext) -> PipelineContext:
         """Apply the recolor rules; the drawing stays the vanilla one."""
         rules = _vanilla(ctx.spec).recolor
+        if ctx.frames:
+            moved = tuple(recolor(np.stack(ctx.frames[Face.ALL]), rules, ctx.base))
+            return replace(ctx, faces={Face.ALL: moved[0]}, frames={Face.ALL: moved})
         return replace(ctx, faces={Face.ALL: recolor(ctx.require_source(), rules, ctx.base)})
 
 
@@ -377,14 +418,93 @@ class ApplyEdits:
         Raises:
             SpecError: Edits for a face the texture does not have, or off the canvas.
         """
-        faces = dict(ctx.require_faces())
+        faces, frames = dict(ctx.require_faces()), dict(ctx.frames)
         for face, edits in ctx.spec.edits.items():
             if face not in faces:
                 known = ", ".join(f"'{name}'" for name in ordered_faces(faces))
                 msg = f"edits for face '{face}': this texture has: {known}"
                 raise SpecError(msg)
             faces[face] = apply_patch(faces[face], edits)
-        return replace(ctx, faces=faces)
+            if face in frames:
+                frames[face] = tuple(apply_patch(frame, edits) for frame in frames[face])
+        return replace(ctx, faces=faces, frames=frames)
+
+
+@dataclass(frozen=True)
+class Animate:
+    """Make every frame of an animated texture (SPEC-029).
+
+    The stages that draw run once per drawn frame, each with its own layers; the calculated
+    effects move the finished drawings. ``faces`` keeps the first frame.
+
+    Attributes:
+        make: The stages that draw a texture, the same ones a still texture uses.
+    """
+
+    make: tuple[Stage, ...]
+    name: str = "animate"
+
+    def _drawn(self, ctx: PipelineContext, frame: Frame | None) -> PipelineContext:
+        spec = ctx.spec
+        if frame is not None and spec.compose is not None:
+            compose_spec = frame_compose(spec.compose, frame)
+            spec = spec.model_copy(update={"compose": compose_spec})
+        made = replace(ctx, spec=spec)
+        for stage in self.make:
+            made = stage(made)
+        return replace(made, spec=ctx.spec)
+
+    def __call__(self, ctx: PipelineContext) -> PipelineContext:
+        """Draw the frames, then apply the effects.
+
+        Raises:
+            SpecError: A frame or an effect does not fit the texture.
+        """
+        animation = ctx.spec.animation
+        if not isinstance(animation, Animation):
+            msg = "the 'animate' stage needs 'animation' with frames or effects"
+            raise GenerationError(msg)
+        drawn = []
+        for index, frame in enumerate(animation.frames or (None,)):
+            try:
+                drawn.append(self._drawn(ctx, frame))
+            except SpecError as exc:
+                if frame is None:
+                    raise
+                msg = f"frames[{index}]: {exc}"
+                raise SpecError(msg) from exc
+        first, count = drawn[0], animation.length
+        tones = {} if ctx.spec.compose is None else paint_tones(_compose(ctx))
+        _check_effects(animation, first.require_faces(), tones)
+        frames = {
+            face: apply_effects(
+                [drawn[index % len(drawn)].require_faces()[face] for index in range(count)],
+                animation.effects,
+                face=face,
+                seed=ctx.spec.seed,
+                tones=tones,
+            )
+            for face in first.require_faces()
+        }
+        faces = {face: own[0] for face, own in frames.items()}
+        return replace(first, faces=faces, frames=frames, timing=animation.timing())
+
+
+def _check_effects(
+    animation: Animation, faces: Mapping[Face, RGBAImage], tones: Mapping[str, Sequence[RGB]]
+) -> None:
+    """Refuse effects that would silently do nothing: an unknown face, a color nobody painted."""
+    for index, effect in enumerate(animation.effects):
+        unknown = [f"'{face}'" for face in effect.faces if face not in faces]
+        if unknown:
+            known = ", ".join(f"'{face}'" for face in ordered_faces(faces))
+            msg = f"effects[{index}] moves face {', '.join(unknown)}: this texture has {known}"
+            raise SpecError(msg)
+        if isinstance(effect, Pulse) and effect.colors and not animation.frames:
+            own = [img for face, img in faces.items() if not effect.faces or face in effect.faces]
+            if not any(pulse_mask(img, effect, tones).any() for img in own):
+                msg = f"effects[{index}]: no pixel has the colors {list(effect.colors)}"
+                raise SpecError(msg)
 
 
 def _main_face[T](faces: Mapping[Face, T]) -> Face:
@@ -437,8 +557,25 @@ class Validate:
         vctx = ValidationContext.from_spec(
             ctx.spec, ctx.palette, ctx.reference_mask, colors, entity_model(ctx.spec)
         )
-        reports = {face: validate(img, vctx) for face, img in ctx.require_faces().items()}
-        return replace(ctx, report=merge_reports(reports, ctx.spec))
+        reports = {
+            face: merge_frame_reports(
+                [validate(img, vctx) for img in _distinct(ctx.frames.get(face, (still,)))]
+            )
+            for face, still in ctx.require_faces().items()
+        }
+        report = merge_reports(reports, ctx.spec)
+        extra = animation_issues(ctx.frames) if ctx.frames else []
+        if ctx.vanilla_frames > 1 and ctx.spec.animation is None:
+            extra.append(still_issue(_vanilla(ctx.spec).texture, ctx.vanilla_frames))
+        if extra:
+            issues = tuple(sorted((*report.issues, *extra), key=_issue_order))
+            report = report.model_copy(update={"issues": issues})
+        return replace(ctx, report=report)
+
+
+def _distinct(frames: Sequence[RGBAImage]) -> Sequence[RGBAImage]:
+    """The frames to check: only the first one when nothing moves."""
+    return frames[:1] if is_still(frames) else frames
 
 
 def reference_row(reference: RGBAImage, result: RGBAImage) -> list[Panel]:
@@ -476,7 +613,8 @@ class RenderPreview:
 
     In mode='vanilla' a last row shows the vanilla texture next to the result; with
     ``compare_with``, another one shows the game texture to judge it against. With ``in_hand``,
-    an item gets a row with the player holding it (SPEC-024).
+    an item gets a row with the player holding it (SPEC-024). An animated texture gets a row with
+    its frames (SPEC-029).
     """
 
     name: str = "render_preview"
@@ -492,6 +630,9 @@ class RenderPreview:
                 rows = block_panels(faces, ctx.palette)
             case TextureKind.ENTITY:
                 rows = entity_panels(main)
+        moving = {face: own for face, own in ctx.frames.items() if not is_still(own)}
+        if moving:
+            rows.append(frames_row(moving[_main_face(moving)]))
         model = entity_model(ctx.spec)
         if model is not None:
             rows.append(model_views(main, model))

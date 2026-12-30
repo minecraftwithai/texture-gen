@@ -38,7 +38,7 @@ Arquitetura geral: [`../PLAN.md`](../PLAN.md).
 | [026](SPEC-026-free-sizes.md) | Tamanhos livres | 3 | 001, 009, 025 | — | Review |
 | [027](SPEC-027-partial-transparency.md) | Transparência parcial | 3 | 022, 025 | — | Review |
 | [028](SPEC-028-tapered-shapes.md) | Formas que engrossam e afinam | 3 | 022, 023, 027 | — | Review |
-| [029](SPEC-029-animated-textures.md) | Texturas animadas | 3 | 016, 022, 026 | — | Todo |
+| [029](SPEC-029-animated-textures.md) | Texturas animadas | 3 | 016, 022, 026 | — | Review |
 | [030](SPEC-030-import-models.md) | Abrir modelos do Blockbench | 3 | 021, 025, 026 | — | Todo |
 | [031](SPEC-031-hand-models.md) | Itens 3D para a mão | 3 | 021, 024, 030 | — | Todo |
 | [032](SPEC-032-chat-images.md) | Imagens do Chat | 5 | 013, 025 | — | Todo |

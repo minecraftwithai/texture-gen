@@ -16,8 +16,8 @@ from texture_gen.domain.color import Palette
 from texture_gen.domain.types import Face, RGBAImage
 from texture_gen.errors import GenerationError
 
-MAX_SHEET_SIDE = 1024
-"""Largest side of a sheet, in pixels (good for Claude's image reading)."""
+MAX_SHEET_SIDE = 1568
+"""Largest side of a sheet, in pixels (Claude reads images up to this size without reducing)."""
 PAD = 12
 """Outer margin of the sheet."""
 GAP = 12

@@ -14,6 +14,9 @@ REPORT_SUFFIX = ".report.json"
 PREVIEW_SUFFIX = "_preview.png"
 EMISSIVE_SUFFIX = "_emissive.png"
 BBMODEL_SUFFIX = ".bbmodel"
+MCMETA_SUFFIX = ".mcmeta"
+"""Added to the whole file name of an animated texture (``lava.png.mcmeta``), as the game wants."""
+GIF_SUFFIX = ".gif"
 
 
 def face_file(name: str, face: Face) -> str:
@@ -50,6 +53,11 @@ class TextureFiles:
         return self.folder / f"{self.name}{BBMODEL_SUFFIX}"
 
     @property
+    def gif(self) -> Path:
+        """An animated texture playing (SPEC-029)."""
+        return self.folder / f"{self.name}{GIF_SUFFIX}"
+
+    @property
     def preview(self) -> Path:
         """The preview sheet."""
         return self.folder / f"{self.name}{PREVIEW_SUFFIX}"
@@ -63,6 +71,11 @@ class TextureFiles:
     def spec(self) -> Path:
         """The resolved spec, to reproduce the texture."""
         return self.folder / f"{self.name}{SPEC_SUFFIX}"
+
+
+def mcmeta_file(texture: Path) -> Path:
+    """The timing file of an animated texture, next to it."""
+    return texture.with_name(f"{texture.name}{MCMETA_SUFFIX}")
 
 
 def spec_json(spec: TextureSpec) -> str:

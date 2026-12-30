@@ -16,6 +16,7 @@ from texture_gen.core.preview.canvas import (
 from texture_gen.core.preview.cube import iso_cube
 from texture_gen.core.preview.font import render_text
 from texture_gen.core.preview.grid import atlas_grid_overlay, pixel_grid_overlay
+from texture_gen.core.preview.motion import frames_row, gif_frames
 from texture_gen.core.preview.sheet import (
     MAX_SHEET_SIDE,
     Panel,
@@ -56,7 +57,9 @@ __all__ = [
     "compose_sheet",
     "entity_panels",
     "entity_sheet",
+    "frames_row",
     "game_row",
+    "gif_frames",
     "inventory_slot",
     "iso_cube",
     "item_panels",
