@@ -20,6 +20,9 @@ The description decides *what* it is; an image decides *how it looks*. With an i
 of the length is blade, guard and handle, how wide is each one compared to the length. Turn those
 shares into pixels before drawing. From the corner (0, 31) to (31, 0) there are 32 steps: a handle
 of 30% takes 10 of them.
+An image pasted in the chat reaches the tools with `get_chat_image`: call it as soon as you see one.
+**If the image is already pixel art** (you can see its square pixels), do not redraw it: see "Start
+from a drawing" below.
 Ask the user only about what changes the drawing and cannot be guessed.
 
 ## 2. Drawing, in this order
@@ -75,6 +78,125 @@ diagonal goes wrong; a `band` layer does the counting and you still choose every
 
 Put a `grid` on top for what is not regular: guard, gem, chips, pommel.
 
+### Large areas: materials and shapes
+
+A material is a color with its own tones: good for backgrounds, stone, planks and mobs.
+
+- `"materials": {"stone": {"color": "#7a7a7a", "pattern": "vanilla:block/cobblestone"}}` borrows the
+  light and dark drawing of a game texture (wood: `block/oak_planks`, metal: `block/iron_block`).
+  `"noise"` is a soft variation, `"shades": 1` the exact color, `"emissive": true` glows (mobs).
+- Paint it with `{"material": "stone", "shape": {...}, "shading": "dome"}`. Shapes: `fill` (default),
+  `rect` {x, y, width, height}, `ellipse` {cx, cy, rx, ry}, `polygon` {points}, `line` {points,
+  width}, `pixels` {points}. `bevel` and `dome` light the top left.
+- Layers paint in order. `"mirror": "x"` repeats one mirrored, `"erase": true` cuts a hole.
+- See-through things (glass, ice, slime, ghosts): colors with alpha in the legend, `"#8040c080"`.
+  Keep the frame or the outline solid, and 2 or 3 brighter, more solid pixels as a reflection.
+- A block whose faces differ: `compose.faces` with `top`, `side`, `bottom`, `front`, `back` or `all`,
+  instead of `layers`. A log is `top` and `side`; a furnace adds `front`.
+
+### From a photo or a painting
+
+`analyze_reference` numbers its color groups (`ref:0` is the largest). With `compose.reference`
+{path, colors}, `ref:N` works as a color, `{"type": "region", "colors": [0, 2]}` paints that part of
+the image, fitted to the canvas or to a box, and the preview compares both. A region is only a rough
+base: draw over it with a grid.
+
+### Things that thicken and thin: `taper`
+
+A club, horn, tooth, bottle or flame is an axis plus its width at a few points. Do not count it by
+hand and do not stack ellipses: a `taper` layer works out the outline, equal on both sides.
+
+- `points`: the axis, from start to end. Two make it straight, three or more a curve.
+  `[7.5, 3]` is between columns 7 and 8: use it for an even width (a bottle).
+- `widths`: `[[0, 2], [0.4, 2.4], [0.75, 6.4], [1, 5]]` is a thin handle, a head that swells and a
+  slightly narrower end. Measure them on the image: width of each part / length.
+- `section`: tones from the light side to the dark one, stretched to the width (`"lmmd"`).
+- `outline`: `"ok"` is a 1 px edge, `o` on the light side and `k` on the dark one. Where the shape
+  is one or two pixels wide only the edge or the tone fits: about 2.4 gives edge, tone, edge.
+- `cap`: `"round"` for clubs and bones, `"flat"` for bottles and cut wood.
+
+Put a `grid` on top for teeth, bands, a cork or the grain of the wood. Groups of 2 or 3 pixels
+that touch the outline read as spikes; loose pixels read as dirt.
+
+### Start from a drawing: `sprite`
+
+Editing a good drawing beats inventing one. Two sources:
+
+- `import_pixel_art` reads the user's pixel art image, pixel by pixel, and saves each drawing in it.
+  Look at the sheet: same silhouette, same features? If not, call it again with `pixels`.
+- Any block or item of the game, by its name (`item/mace`). Turn it into the user's item: a copy
+  with nothing changed is not a new item.
+
+A layer: `{"shape": {"type": "sprite", "name": "ogre_club", "straighten": true}}`
+
+- It brings its own colors. `colors` replaces some of them, by the characters of its legend.
+- `box` takes a part: two layers with different boxes, the second with another `x`, make a handle
+  longer or move a head. Without `x`/`y` the drawing is centered.
+- "Make it straight" means `straighten` (slides columns until the axis is at 45 degrees), **not** a
+  new drawing. Do what was asked and keep the rest as it was.
+- Small corrections: a `grid` on top, or `patch_texture`. Cut with `"erase": true`.
+- More than 16 pixels: `size` 32. Never squeeze it into 16; that is a different drawing.
+
+### Mobs: `kind: "entity"`
+
+- `compose.model` is a game model (`list_models` gives the rectangle of every face) or a new one:
+  `{"parts": [{"name": "head", "pivot": [0, 12, 0], "cubes": [{"origin": [-4, 12, -4], "size":
+  [8, 8, 8]}]}]}`. One unit is one pixel, y goes up, the feet are at y 0, the mob looks to -z and +x
+  is its right. A zombie is 32 tall and its head 8x8x8. Leave `uv` out: the boxes are placed for you.
+- A layer takes `part`, `face` (`front`, `back`, `left`, `right`, `top`, `bottom`, the strip `sides`
+  or `all`) and `cube` (which box). Its grid starts at the corner of that face.
+- First a material on every part, so there are no holes; then faces and details with grids.
+- To recolor a game mob: `mode: "vanilla"`, one rule per part, with `area` [x, y, width, height] read
+  on the 8 px grid of the preview.
+- The result has a `.bbmodel` with the texture on it, to animate or edit in Blockbench.
+
+### A ready-made 3D model: `import_model`
+
+The user has a `.bbmodel` (theirs, or one you made before)? Open it with `import_model`; never
+describe its boxes again. Then `"kind": "entity"` with `"model": "<name>"`, and as the first layer
+`{"shape": {"type": "sprite", "name": "<name>"}}`, which is its texture as it is. Paint on top with
+`part` and `face` layers (`list_models` with that name gives the rectangles). The `.bbmodel` that
+comes out keeps the groups and animations. `parts: ["club"]` takes only what the mob holds.
+
+### 3D in the hand: an item with a model
+
+The game shows some items flat in the inventory and as a 3D model in the hand (spyglass, trident).
+Do it when the user wants a 3D weapon, or the one a mob carries. Make two textures: the flat icon as
+always, and an item with `compose.model`: new boxes, or a part taken from a mob with `import_model`.
+
+```json
+{"name": "iron_mallet_in_hand", "kind": "item", "mode": "compose", "compose": {
+ "model": {"parts": [
+  {"name": "handle", "cubes": [{"origin": [-1, 0, -1], "size": [2, 16, 2]}]},
+  {"name": "head", "cubes": [{"origin": [-5, 16, -3], "size": [10, 6, 6]}]}]},
+ "materials": {"wood": {"color": "#6b4423", "pattern": "noise"},
+  "iron": {"color": "#a9b2ba", "pattern": "noise"}},
+ "layers": [{"part": "handle", "material": "wood"},
+  {"part": "head", "material": "iron", "shading": "bevel"}]},
+ "in_hand": {"grip": [0, 3, 0], "tip": "up", "icon": "iron_mallet"}}
+```
+
+`grip` is the point of the model inside the fist and `tip` where the far end points in the model (a
+mob's club usually points `"north"`). Leave `icon` out to show the model in the inventory too. The
+result has `<name>.item.json`, the model for the game; `export_texture` puts it in the mod.
+
+### Things that move: `animation`
+
+Items and blocks only (a mob moves with its model). The still drawing must be good first: animate
+it in a second step.
+
+- A game texture that already moves (lava, fire, water, prismarine, magma): `mode: "vanilla"` with
+  `"animation": "vanilla"` recolors every frame and keeps the game's timing. Best for "blue lava".
+- Calculated `effects`, over your drawing: `pulse` (`colors`: only the glowing characters),
+  `shine` (a glint across metal or a gem; `rest: 40` makes it wait 2 seconds between glints),
+  `scroll` (`y: 1` flows down; the drawing must tile), `flicker` (flames; `area` keeps the stick
+  still). `"animation": {"effects": [{"type": "pulse", "colors": ["g", "h"], "amount": 0.2}],
+  "count": 8, "frametime": 3, "interpolate": true}`.
+- Drawn `frames`: each one paints its `layers` over the base (`"replace": true`: without the base).
+  2 to 4 frames are enough for an eye that blinks or a lever; `pingpong` plays them back.
+- Calm things are slow (`frametime` 4 to 10), fire and sparks fast (2 or 3). Subtle beats strong:
+  the player sees it all day. Look at the row of frames, and send the user the GIF.
+
 ## 5. Looking at the preview (every time)
 
 - Set `"compare_with": "item/netherite_sword"` (or the closest game texture, `block/...` for a
@@ -84,13 +206,12 @@ Put a `grid` on top for what is not regular: guard, gem, chips, pommel.
 - Tool, weapon or staff: set `"in_hand": "handheld"` (other items: `"generated"`). The preview adds
   the player's own view and what other players see. The game holds the item by the bottom left of
   the texture: is there enough handle below the hand's position, and does the shape read from the
-  side? The same texture is used there; the item's model in the mod must have the parent
-  `item/handheld` (or `item/generated`).
+  side? The same texture is used there; `export_texture` writes the pose in the item's model.
 - A staff or spear looks short in the default pose, which is made for swords. Do not redraw it: give
   `in_hand` an object with `thirdperson` and `firstperson` (`rotation`, `translation`, `scale`).
   A larger `scale` shows more handle behind the hand; `translation` y slides the item along the
-  hand, forward when it grows; `rotation` z leans it. The same numbers go in the item's model, in
-  `display`, as `thirdperson_righthand` and `firstperson_righthand` (`scale` three times).
+  hand, forward when it grows; `rotation` z leans it. A good start, held by the middle:
+  thirdperson [0, -90, 35], [0, 3.5, 1], 1.6; firstperson [0, -90, 25], [0, 4, -4], 1.
 - A longer handle, with everything else the same size, does not fit in a texture that already goes
   from corner to corner. Do as the game's spears: a second texture for the hand,
   `<name>_in_hand` with `size` 32, the same pixels plus the extra handle, and twice the `scale`.
@@ -183,6 +304,43 @@ them into the rock. Without the game installed, draw the stone too, with 3 or 4 
 A block whose faces differ (grass, a log, a furnace) uses `"faces": {"top": [...], "side": [...],
 "bottom": [...]}` in place of `layers`, with the same legend. Draw the edge where two faces meet
 so that it continues: the grass of `top` hangs over the first rows of `side`.
+
+### Item: spiked club, with a taper
+
+The club is one `taper`; the grid only adds the bone spikes, in groups that touch its edge.
+
+```json
+{
+  "name": "spiked_club", "kind": "item", "mode": "compose",
+  "compose": {
+    "legend": {
+      "o": "#4a2b1a", "k": "#241210", "l": "#a8693a", "m": "#7d4a29", "d": "#5c3520",
+      "w": "#f0e2cf"
+    },
+    "layers": [
+      {"shape": {"type": "taper", "points": [[2, 13], [13, 2]],
+        "widths": [[0, 2], [0.4, 2.4], [0.75, 6.4], [1, 5]],
+        "section": "lmmd", "outline": "ok", "cap": "round"}},
+      {"shape": {"type": "grid", "x": 6, "y": 1, "rows": [
+        "..ww....",
+        "..w.....",
+        "........",
+        "........",
+        "w.......",
+        "w.....ww",
+        ".......w",
+        "........",
+        "..ww....",
+        "...w...."
+      ]}}
+    ]
+  }
+}
+```
+
+A horn: `"points": [[3, 10], [8, 12], [12, 8], [13, 1]], "widths": [[0, 6], [0.5, 4.5], [1, 1.6]]`.
+A bottle: `"points": [[7.5, 3], [7.5, 14]], "widths": [[0, 4], [0.3, 4], [0.55, 10], [0.85, 10],
+[1, 8]]`, with a second, smaller taper for the liquid.
 
 ### Item in 32×32: greatsword from a photo, with bands and a grid
 

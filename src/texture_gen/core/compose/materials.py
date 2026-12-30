@@ -38,12 +38,13 @@ def material_ramp(material: MaterialSpec) -> Ramp:
     """The material's shades, dark to light (``build_ramp`` of SPEC-002).
 
     With one shade it is the color as written: no ramp, so no lightness limits (SPEC-022).
+    Every shade keeps the alpha of the color (SPEC-027).
     """
+    color = base_color(material)
     if material.shades == 1:
-        return (Color.from_rgba(*base_color(material).rgba[:3]),)
-    return tuple(
-        build_ramp(base_color(material), material.shades, material.hue_shift, material.contrast)
-    )
+        return (color,)
+    ramp = build_ramp(color.solid, material.shades, material.hue_shift, material.contrast)
+    return tuple(Color.from_rgba(*shade.rgba[:3], color.rgba[3]) for shade in ramp)
 
 
 def vanilla_texture_of(material: MaterialSpec) -> str | None:

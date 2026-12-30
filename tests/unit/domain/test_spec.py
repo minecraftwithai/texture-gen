@@ -68,7 +68,7 @@ def test_minimal_spec_gets_defaults() -> None:
     assert spec.edits == {}
 
 
-@pytest.mark.parametrize("size", [16, 32, 64])
+@pytest.mark.parametrize("size", [1, 16, 24, 32, 48, 64, 128, 512, 4096])
 def test_accepted_sizes(compose_block: dict[str, Any], size: int) -> None:
     assert TextureSpec.model_validate(compose_block | {"size": size}).size == size
 
@@ -88,9 +88,10 @@ def test_invalid_name(compose_block: dict[str, Any], name: str) -> None:
     assert _error_locs(exc) == [("name",)]
 
 
-def test_invalid_size(compose_block: dict[str, Any]) -> None:
-    with pytest.raises(ValidationError) as exc:
-        TextureSpec.model_validate(compose_block | {"size": 20})
+@pytest.mark.parametrize("size", [0, -16, 4097])
+def test_invalid_size(compose_block: dict[str, Any], size: int) -> None:
+    with pytest.raises(ValidationError, match=r"4096|greater than or equal to 1") as exc:
+        TextureSpec.model_validate(compose_block | {"size": size})
     assert _error_locs(exc) == [("size",)]
 
 

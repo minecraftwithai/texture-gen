@@ -3,17 +3,20 @@
 Orthographic projection with a z-buffer: every face is sampled densely (several points per
 texel), each point is turned and projected, and the closest point wins each pixel. Faces are
 lit as in the game: top 1.0, front and back 0.8, sides 0.6, bottom 0.5. Transparent texels are
-skipped, so the holes of an overlay show what is under them.
+skipped, so the holes of an overlay show what is under them; see-through ones are mixed with
+what is behind (SPEC-027).
 """
 
 import math
+from collections.abc import Mapping
 
 import numpy as np
 from numpy.typing import NDArray
 
-from texture_gen.core.model.uv import face_rects
+from texture_gen.core.model.geometry import euler_matrix
+from texture_gen.core.model.uv import face_rects, face_uv
 from texture_gen.core.preview.sheet import Panel
-from texture_gen.domain.model import CubeFace, CubeSpec, ModelSpec, PartSpec
+from texture_gen.domain.model import CubeFace, CubeSpec, FaceUV, ModelSpec, PartSpec
 from texture_gen.domain.types import RGBAImage
 
 type Points = NDArray[np.float64]
@@ -36,6 +39,7 @@ VIEWS: tuple[tuple[str, float, float], ...] = (
 VIEW_HEIGHT = 160
 """About how large (in pixels) the model's largest side is drawn in the preview."""
 _MARGIN = 2
+_OPAQUE = 255
 
 
 def _face_points(cube: CubeSpec, face: CubeFace, s: Points, t: Points) -> Points:
@@ -44,9 +48,9 @@ def _face_points(cube: CubeSpec, face: CubeFace, s: Points, t: Points) -> Points
     grow = cube.inflate
     x0, y0, z0 = (c - grow for c in cube.origin)
     x1, y1, z1 = cube.origin[0] + w + grow, cube.origin[1] + h + grow, cube.origin[2] + d + grow
-    sx = (x1 - x0) / max(w, 1)
-    sy = (y1 - y0) / max(h, 1)
-    sz = (z1 - z0) / max(d, 1)
+    sx = (x1 - x0) / (w or 1)
+    sy = (y1 - y0) / (h or 1)
+    sz = (z1 - z0) / (d or 1)
     match face:
         case CubeFace.FRONT:
             pts = (x1 - s * sx, y1 - t * sy, np.full_like(s, z0))
@@ -66,29 +70,62 @@ def _face_points(cube: CubeSpec, face: CubeFace, s: Points, t: Points) -> Points
     return np.stack([x, y, z], axis=-1)
 
 
-def _rotation(degrees: tuple[float, float, float]) -> Points:
-    rx, ry, rz = (math.radians(a) for a in degrees)
-    cx, sx, cy, sy, cz, sz = (
-        math.cos(rx),
-        math.sin(rx),
-        math.cos(ry),
-        math.sin(ry),
-        math.cos(rz),
-        math.sin(rz),
+def lit(texels: NDArray[np.uint8], light: float) -> NDArray[np.uint8]:
+    """RGBA texels in a light from 0 to 1; the alpha stays."""
+    out = texels.copy()
+    out[:, :3] = np.rint(texels[:, :3] * light).astype(np.uint8)
+    return out
+
+
+def _face_size(cube: CubeSpec, face: CubeFace) -> tuple[float, float]:
+    w, h, d = cube.size
+    if face in (CubeFace.TOP, CubeFace.BOTTOM):
+        return w, d
+    return (d if face in (CubeFace.LEFT, CubeFace.RIGHT) else w), h
+
+
+def _piece_samples(
+    atlas: RGBAImage, cube: CubeSpec, face: CubeFace, piece: FaceUV, density: int
+) -> tuple[Points, NDArray[np.uint8]]:
+    """Points and texels of a face that shows its own piece of the atlas (SPEC-030)."""
+    height, width = atlas.shape[:2]
+    across, down = _face_size(cube, face)
+    if across == 0 or down == 0:
+        return np.zeros((0, 3)), np.zeros((0, 4), dtype=np.uint8)
+    u0, v0, u1, v1 = piece.uv
+    columns = math.ceil(max(across, 1.0) * density)
+    rows = math.ceil(max(down, 1.0) * density)
+    a, b = np.meshgrid((np.arange(columns) + 0.5) / columns, (np.arange(rows) + 0.5) / rows)
+    pts = _face_points(
+        cube.model_copy(update={"mirror": False}), face, a.ravel() * across, b.ravel() * down
     )
-    mx = np.array([[1, 0, 0], [0, cx, -sx], [0, sx, cx]])
-    my = np.array([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]])
-    mz = np.array([[cz, -sz, 0], [sz, cz, 0], [0, 0, 1]])
-    return np.asarray(mz @ my @ mx, dtype=np.float64)
+    # From the corner the points start at to the one where Blockbench starts the piece.
+    if face in (CubeFace.TOP, CubeFace.BOTTOM):
+        a = 1.0 - a
+    if face is CubeFace.TOP:
+        b = 1.0 - b
+    for _ in range(piece.rotation // 90):
+        a, b = b, 1.0 - a
+    cols = np.clip(np.floor(u0 + a * (u1 - u0)).astype(int), 0, width - 1)
+    lines = np.clip(np.floor(v0 + b * (v1 - v0)).astype(int), 0, height - 1)
+    texels = atlas[lines, cols].reshape(-1, 4)
+    keep = texels[:, 3] > 0
+    return pts[keep], texels[keep]
 
 
 def _part_samples(
-    atlas: RGBAImage, part: PartSpec, density: int
+    atlas: RGBAImage, part: PartSpec, density: int, light: Mapping[CubeFace, float]
 ) -> tuple[Points, NDArray[np.uint8]]:
     """Points and lit colors of every visible texel sample of one part."""
     points, colors = [], []
     height, width = atlas.shape[:2]
     for cube in part.cubes:
+        if cube.faces is not None or cube.uv_size != cube.size:
+            for face, piece in face_uv(cube).items():
+                pts, texels = _piece_samples(atlas, cube, face, piece, density)
+                points.append(pts)
+                colors.append(lit(texels, light[face]))
+            continue
         # Rects as laid out without mirror; _face_points then reflects x for mirrored boxes.
         plain = cube.model_copy(update={"mirror": False})
         for face, (u, v, w, h) in face_rects(plain).items():
@@ -102,14 +139,13 @@ def _part_samples(
             texels = atlas[rows, cols].reshape(-1, 4)
             keep = texels[:, 3] > 0
             pts = _face_points(cube, face, s.ravel(), t.ravel())[keep]
-            lit = np.rint(texels[keep, :3] * FACE_LIGHT[face]).astype(np.uint8)
             points.append(pts)
-            colors.append(lit)
+            colors.append(lit(texels[keep], light[face]))
     if not points:
-        return np.zeros((0, 3)), np.zeros((0, 3), dtype=np.uint8)
+        return np.zeros((0, 3)), np.zeros((0, 4), dtype=np.uint8)
     pts = np.concatenate(points)
     pivot = np.array(part.pivot)
-    pts = (pts - pivot) @ _rotation(part.rotation).T + pivot
+    pts = (pts - pivot) @ euler_matrix(part.rotation).T + pivot
     return pts, np.concatenate(colors)
 
 
@@ -137,10 +173,13 @@ def sample_density(scale: float) -> int:
 
 
 def model_samples(
-    atlas: RGBAImage, model: ModelSpec, density: int
+    atlas: RGBAImage,
+    model: ModelSpec,
+    density: int,
+    light: Mapping[CubeFace, float] = FACE_LIGHT,
 ) -> tuple[Points, NDArray[np.uint8]]:
     """Points and lit colors of every visible texel sample of ``model``."""
-    samples = [_part_samples(atlas, part, density) for part in model.parts]
+    samples = [_part_samples(atlas, part, density, light) for part in model.parts]
     return np.concatenate([p for p, _ in samples]), np.concatenate([c for _, c in samples])
 
 
@@ -173,13 +212,43 @@ def paint_nearest(
     depth: Points,
     colors: NDArray[np.uint8],
 ) -> None:
-    """Paint each point on ``out`` (in place); the smallest ``depth`` wins each pixel."""
-    order = np.lexsort((np.arange(len(depth)), depth))
-    flat = rows[order] * out.shape[1] + cols[order]
-    _, first = np.unique(flat, return_index=True)
-    chosen = order[first]
-    out[rows[chosen], cols[chosen], :3] = colors[chosen]
-    out[rows[chosen], cols[chosen], 3] = 255
+    """Paint RGBA points on ``out`` (in place): the closest solid one wins each pixel.
+
+    The closest see-through point in front of it is then mixed over it (only one: what is
+    behind it is already hidden enough for a preview).
+    """
+    solid = colors[:, 3] == _OPAQUE
+    behind = np.full(out.shape[:2], np.inf)
+    chosen = _nearest(np.flatnonzero(solid), rows, cols, depth, out.shape[1])
+    out[rows[chosen], cols[chosen]] = colors[chosen]
+    behind[rows[chosen], cols[chosen]] = depth[chosen]
+    if solid.all():
+        return
+    glass = _nearest(np.flatnonzero(~solid), rows, cols, depth, out.shape[1])
+    glass = glass[depth[glass] < behind[rows[glass], cols[glass]]]
+    at = rows[glass], cols[glass]
+    out[at] = _mixed(colors[glass], out[at])
+
+
+def _nearest(
+    among: NDArray[np.intp],
+    rows: NDArray[np.int64],
+    cols: NDArray[np.int64],
+    depth: Points,
+    width: int,
+) -> NDArray[np.intp]:
+    """Index of the closest point of each pixel, among some of the points (ties: the first)."""
+    order = among[np.lexsort((among, depth[among]))]
+    _, first = np.unique(rows[order] * width + cols[order], return_index=True)
+    return np.asarray(order[first])
+
+
+def _mixed(top: NDArray[np.uint8], below: NDArray[np.uint8]) -> NDArray[np.uint8]:
+    """See-through RGBA colors over others (which may be transparent themselves)."""
+    a, b = top[:, 3:] / _OPAQUE, below[:, 3:] / _OPAQUE
+    alpha = a + b * (1 - a)
+    rgb = (top[:, :3] * a + below[:, :3] * b * (1 - a)) / alpha
+    return np.rint(np.concatenate([rgb, alpha * _OPAQUE], axis=1)).astype(np.uint8)
 
 
 def model_scale(model: ModelSpec, target: int = VIEW_HEIGHT) -> int:

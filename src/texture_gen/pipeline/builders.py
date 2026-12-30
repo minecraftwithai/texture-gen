@@ -1,11 +1,14 @@
 """Builds the right pipeline for a spec (Builder): one stage list per (mode, kind)."""
 
+from texture_gen.domain.animation import Animation
 from texture_gen.domain.spec import TextureSpec
 from texture_gen.domain.types import Mode, TextureKind
 from texture_gen.pipeline.pipeline import Pipeline
 from texture_gen.pipeline.stage import Stage
 from texture_gen.pipeline.stages import (
     AnalyzeReference,
+    Animate,
+    AnimationLoader,
     ApplyEdits,
     Compose,
     Downscale,
@@ -20,6 +23,7 @@ from texture_gen.pipeline.stages import (
     ResolvePalette,
     Validate,
     VanillaLoader,
+    no_animation,
     no_vanilla,
 )
 
@@ -30,10 +34,10 @@ def _review(spec: TextureSpec, load_vanilla: VanillaLoader) -> tuple[Stage, ...]
     return Validate(), RenderPreview()
 
 
-def _finish(spec: TextureSpec, load_vanilla: VanillaLoader) -> tuple[Stage, ...]:
-    """The last stages of a new texture: its saved pixel edits, if any, then the review."""
-    review = _review(spec, load_vanilla)
-    return (ApplyEdits(), *review) if spec.edits else review
+def _made(spec: TextureSpec, *stages: Stage) -> tuple[Stage, ...]:
+    """The stages that draw, then the saved pixel edits, if any; once per frame if animated."""
+    make = (*stages, ApplyEdits()) if spec.edits else stages
+    return (Animate(make),) if isinstance(spec.animation, Animation) else make
 
 
 def _palette(spec: TextureSpec, load_image: ImageLoader) -> tuple[Stage, ...]:
@@ -45,7 +49,11 @@ def _palette(spec: TextureSpec, load_image: ImageLoader) -> tuple[Stage, ...]:
 
 
 def build_pipeline(
-    spec: TextureSpec, *, load_image: ImageLoader, load_vanilla: VanillaLoader = no_vanilla
+    spec: TextureSpec,
+    *,
+    load_image: ImageLoader,
+    load_vanilla: VanillaLoader = no_vanilla,
+    load_animation: AnimationLoader = no_animation,
 ) -> Pipeline:
     """The pipeline that makes the texture of ``spec``.
 
@@ -54,31 +62,35 @@ def build_pipeline(
     - vanilla (item or block): load vanilla → recolor → validate → preview (no palette, no post)
     - compose (item or block): [load reference → preprocess → analyze, with compose.reference]
       → palette (material ramps) → compose → post (no extra light) → validate → preview
-    - compose+entity: the same on the model's atlas (SPEC-020), post only clamps; the preview
-      adds the model in 3D
+    - compose on a model (entity or 3D item): the same on the model's atlas (SPEC-020), post
+      only clamps; the preview adds the model in 3D
 
-    With ``spec.edits``, the pixel edits are applied right before validate (SPEC-022).
+    With ``spec.edits``, the pixel edits are applied right before validate (SPEC-022). With
+    ``spec.animation``, the stages that draw become a single ``animate`` stage (SPEC-029).
 
     Args:
         spec: The resolved spec (see :func:`resolve_spec`).
         load_image: Reads the reference image (I/O stays in the application).
         load_vanilla: Reads vanilla textures (mode='vanilla' and ``compare_with``).
+        load_animation: Reads the frames of the vanilla textures the game animates.
 
     Returns:
         The pipeline; run it on :func:`start_context`.
     """
+    review = _review(spec, load_vanilla)
     if spec.mode is Mode.VANILLA:
-        return Pipeline((LoadVanilla(load_vanilla), Recolor(), *_finish(spec, load_vanilla)))
+        load = LoadVanilla(load_vanilla, load_animation)
+        return Pipeline((load, *_made(spec, Recolor()), *review))
     if spec.mode is Mode.COMPOSE:
         post = (
             PostProcess(clamp_only=True)
-            if spec.kind is TextureKind.ENTITY
+            if spec.compose is not None and spec.compose.model is not None
             else PostProcess(light=False, seamless=True)
         )
-        made = (Compose(load_vanilla), post)
-        return Pipeline((*_palette(spec, load_image), *made, *_finish(spec, load_vanilla)))
-    make = (Downscale(), PostProcess(seamless=spec.kind is TextureKind.BLOCK))
-    return Pipeline((*_palette(spec, load_image), *make, *_finish(spec, load_vanilla)))
+        made = _made(spec, Compose(load_vanilla), post)
+        return Pipeline((*_palette(spec, load_image), *made, *review))
+    made = _made(spec, Downscale(), PostProcess(seamless=spec.kind is TextureKind.BLOCK))
+    return Pipeline((*_palette(spec, load_image), *made, *review))
 
 
 def build_review_pipeline(

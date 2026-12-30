@@ -44,8 +44,8 @@ def test_the_item_is_one_pixel_thick_with_darker_edges() -> None:
     np.testing.assert_allclose(pts.min(axis=0), (4, 11, 7.5), atol=0.2)
     np.testing.assert_allclose(pts.max(axis=0), (5, 12, 8.5), atol=0.2)
     assert {tuple(c) for c in colors.tolist()} == {
-        (200, 100, 50),
-        tuple(round(v * EDGE_LIGHT) for v in (200, 100, 50)),
+        (200, 100, 50, 255),
+        (*(round(v * EDGE_LIGHT) for v in (200, 100, 50)), 255),
     }
 
 

@@ -15,6 +15,7 @@ from mcp.types import CallToolResult, ImageContent, TextContent
 from PIL import Image
 
 from fixtures.images import synthetic_sword
+from helpers.blockbench import box, group, project, write
 from helpers.specs import block_compose
 from texture_gen.adapters.mcp.paths import PathPolicy
 from texture_gen.adapters.mcp.server import build_server
@@ -33,6 +34,10 @@ TOOLS = {
     "get_vanilla_texture",
     "download_minecraft",
     "analyze_reference",
+    "export_texture",
+    "get_chat_image",
+    "import_model",
+    "import_pixel_art",
     "list_models",
     "get_drawing_guide",
 }
@@ -371,3 +376,53 @@ async def test_list_models_tool(server: MCPServer) -> None:
         assert any(path.endswith("_emissive.png") for path in summary["texture_paths"])
         assert "uv_coverage" in summary["metrics"]
         assert summary["model_path"].endswith("frost_creeper.bbmodel")
+
+
+# --------------------------------------------------------------------------- SPEC-010, 030, 031
+
+
+async def test_from_a_blockbench_model_to_the_mod(
+    server: MCPServer, dirs: tuple[Path, Path]
+) -> None:
+    """Import a part, paint it as a 3D item, export it: only with the tools."""
+    club = box("club", [6, 14, -22], [10, 18, 4], [0, 0])
+    path = write(dirs[1] / "ogre.bbmodel", project([club], [group("c", "club", ["club"])]))
+    mod = dirs[1] / "mod/src/main/resources"
+    mod.mkdir(parents=True)
+    spec = {
+        "name": "club_in_hand",
+        "kind": "item",
+        "mode": "compose",
+        "compose": {
+            "model": "club3d",
+            "layers": [{"shape": {"type": "sprite", "name": "club3d"}}],
+        },
+        "in_hand": {"grip": [8, 16, 0], "tip": "north"},
+    }
+    async with Client(server) as client:
+        imported = await client.call_tool(
+            "import_model", {"model_path": str(path), "name": "club3d", "parts": ["club"]}
+        )
+        data = json.loads(_text(imported))
+        assert data["parts"] == [
+            {"name": "club", "from": [6, 14, -22], "to": [10, 18, 4], "boxes": 1}
+        ]
+        listed = json.loads(_text(await client.call_tool("list_models", {"name": "club3d"})))
+        assert "club3d" in json.dumps(listed)
+        made = await client.call_tool("generate_texture", {"spec": spec})
+        assert json.loads(_text(made))["item_model_path"].endswith("club_in_hand.item.json")
+        target = {"name": "club_in_hand", "modid": "ogremod", "mod_path": str(dirs[1] / "mod")}
+        exported = json.loads(_text(await client.call_tool("export_texture", target)))
+        assert exported["mod"] == str(mod)
+        assert exported["created"] == [
+            f"assets/ogremod/{name}"
+            for name in (
+                "textures/item/club_in_hand.png",
+                "models/item/club_in_hand.json",
+                "items/club_in_hand.json",
+                "lang/en_us.json",
+            )
+        ]
+        outside = await client.call_tool("export_texture", {**target, "mod_path": "/etc"})
+        assert outside.is_error
+        assert "not allowed" in _text(outside)

@@ -24,7 +24,7 @@ from texture_gen.domain.patch import PixelEdit
 from texture_gen.domain.report import Report, TextureResult
 from texture_gen.domain.spec import ExportSpec, TextureSpec
 from texture_gen.domain.types import TextureKind
-from texture_gen.errors import ExportError, GenerationError, SpecError
+from texture_gen.errors import GenerationError, SpecError
 
 MOSS = ("#2f3d24", "#46593a", "#5f7a4f", "#7d9a66", "#a3bd88")
 
@@ -200,12 +200,6 @@ def test_schema_and_palettes(service: TextureService) -> None:
     assert all(isinstance(p, PaletteInfo) for p in palettes)
     assert "vanilla_stone" in [p.name for p in palettes]
     json.dumps([p.model_dump(mode="json") for p in palettes])
-
-
-def test_export_without_exporter(service: TextureService, tmp_path: Path) -> None:
-    result = service.generate(block_spec())
-    with pytest.raises(ExportError, match="SPEC-010"):
-        service.export(result, ExportSpec(modid="meumod", root=tmp_path))
 
 
 def test_export_delegates_to_the_exporter(tmp_path: Path) -> None:

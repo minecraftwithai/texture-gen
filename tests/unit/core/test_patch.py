@@ -49,7 +49,7 @@ def test_out_of_canvas_raises_and_changes_nothing(x: int, y: int) -> None:
     "data",
     [
         {"x": -1, "y": 0, "color": "#102030"},
-        {"x": 0, "y": 0, "color": "#10203080"},
+        {"x": 0, "y": 0, "color": "#10203000"},
         {"x": 0, "y": 0, "color": "clear"},
         {"x": 0, "y": 0, "color": "#102030", "alpha": 1},
     ],
@@ -57,6 +57,12 @@ def test_out_of_canvas_raises_and_changes_nothing(x: int, y: int) -> None:
 def test_invalid_edits_are_rejected(data: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
         PixelEdit.model_validate(data)
+
+
+def test_edits_may_be_see_through() -> None:
+    img = np.zeros((1, 1, 4), dtype=np.uint8)
+    out = apply_patch(img, [PixelEdit(x=0, y=0, color=Color("#10203080"))])
+    assert tuple(out[0, 0]) == (0x10, 0x20, 0x30, 0x80)
 
 
 def test_patch_keeps_binary_alpha_and_shape() -> None:

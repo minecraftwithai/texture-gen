@@ -1,6 +1,6 @@
 """New models (SPEC-021): place the boxes on the atlas and check the model before painting it."""
 
-from collections.abc import Iterator
+from collections.abc import Hashable, Iterator, Mapping
 
 import numpy as np
 
@@ -16,9 +16,17 @@ ATLAS_SIZES: tuple[tuple[int, int], ...] = (
     (128, 128),
     (256, 128),
     (256, 256),
+    (512, 256),
+    (512, 512),
+    (1024, 512),
+    (1024, 1024),
 )
 """``(width, height)`` tried in order; the first one where every box fits is used."""
-MAX_CUBES = 64
+SMALL_ATLAS_SIZES = ((16, 16), (32, 16), (32, 32), *ATLAS_SIZES)
+"""The same for items and single parts, which have few boxes."""
+MAX_CUBES = 256
+MAX_IMPORTED_CUBES = 1024
+"""The same for a ready-made model: nobody has to describe its boxes."""
 
 type _Slot = tuple[int, int]
 """``(part index, cube index)``."""
@@ -26,7 +34,7 @@ type _Slot = tuple[int, int]
 
 def footprint(cube: CubeSpec) -> tuple[int, int]:
     """``(width, height)`` a box takes on the atlas: ``(2d + 2w, d + h)``."""
-    w, h, d = cube.size
+    w, h, d = cube.uv_size
     return 2 * d + 2 * w, d + h
 
 
@@ -39,22 +47,34 @@ def _cubes(model: ModelSpec) -> Iterator[tuple[_Slot, CubeSpec]]:
 def _fixed_mask(model: ModelSpec, width: int, height: int) -> np.ndarray:
     mask = np.zeros((height, width), dtype=bool)
     for _, cube in _cubes(model):
-        if cube.uv is None:
+        if _is_loose(cube):
             continue
         for u, v, w, h in face_rects(cube).values():
             mask[v : v + h, u : u + w] = True
     return mask
 
 
-def _shelves(model: ModelSpec, width: int, height: int) -> dict[_Slot, tuple[int, int]] | None:
-    """Shelf packing of the boxes without ``uv``, tallest first, around the fixed ones."""
-    taken = _fixed_mask(model, width, height)
-    loose = [(slot, cube) for slot, cube in _cubes(model) if cube.uv is None]
-    loose.sort(key=lambda item: (-footprint(item[1])[1], item[0]))
-    placed: dict[_Slot, tuple[int, int]] = {}
+def _is_loose(cube: CubeSpec) -> bool:
+    """Whether the box still needs a place on the atlas."""
+    return cube.uv is None and cube.faces is None
+
+
+def shelves[Key: Hashable](
+    sizes: Mapping[Key, tuple[int, int]], taken: np.ndarray
+) -> dict[Key, tuple[int, int]] | None:
+    """Place rectangles on shelves, tallest first (ties in order), around the taken pixels.
+
+    Args:
+        sizes: ``(width, height)`` of each one.
+        taken: Pixels that are not free; the placed rectangles are added to it.
+
+    Returns:
+        The top left corner of each one, or ``None`` when they do not fit.
+    """
+    height, width = taken.shape
+    placed: dict[Key, tuple[int, int]] = {}
     x = y = shelf = 0
-    for slot, cube in loose:
-        fw, fh = footprint(cube)
+    for slot, (fw, fh) in sorted(sizes.items(), key=lambda item: -item[1][1]):
         if fw > width or fh > height:
             return None
         while True:
@@ -76,22 +96,22 @@ def _placed(cube: CubeSpec, uv: tuple[int, int] | None) -> CubeSpec:
     return cube if uv is None else cube.model_copy(update={"uv": uv})
 
 
-def pack_uvs(model: ModelSpec) -> ModelSpec:
+def pack_uvs(model: ModelSpec, atlas_sizes: tuple[tuple[int, int], ...] = ATLAS_SIZES) -> ModelSpec:
     """Give every box a ``uv`` and the model an atlas size.
 
     Boxes with a ``uv`` stay where they are. The others are put on shelves, tallest first
-    (ties in part and box order), in the first size of :data:`ATLAS_SIZES` where all fit, or
+    (ties in part and box order), in the first of ``atlas_sizes`` where all fit, or
     in the model's own size when it has one (an explicit ``uv`` outside it is left for
     :func:`check_model` to report).
 
     Raises:
-        SpecError: The boxes do not fit in 256×256 (or in the given size).
+        SpecError: The boxes do not fit in 1024×1024 (or in the given size).
     """
     fixed = model.texture_width is not None and model.texture_height is not None
     if model.texture_width is not None and model.texture_height is not None:
         sizes: tuple[tuple[int, int], ...] = ((model.texture_width, model.texture_height),)
     else:
-        sizes = ATLAS_SIZES
+        sizes = atlas_sizes
     for width, height in sizes:
         if not fixed and any(
             u + fw > width or v + fh > height
@@ -100,7 +120,8 @@ def pack_uvs(model: ModelSpec) -> ModelSpec:
             for u, v, fw, fh in [(*cube.uv, *footprint(cube))]
         ):
             continue
-        placed = _shelves(model, width, height)
+        loose = {slot: footprint(cube) for slot, cube in _cubes(model) if _is_loose(cube)}
+        placed = shelves(loose, _fixed_mask(model, width, height))
         if placed is None:
             continue
         parts = tuple(
@@ -137,8 +158,9 @@ def check_model(model: ModelSpec) -> None:
             boxes whose faces share pixels (outside overlay parts). The message names them.
     """
     count = sum(len(part.cubes) for part in model.parts)
-    if count > MAX_CUBES:
-        msg = f"the model has {count} boxes, more than {MAX_CUBES}: merge some of them"
+    most = MAX_IMPORTED_CUBES if model.shared_uv else MAX_CUBES
+    if count > most:
+        msg = f"the model has {count} boxes, more than {most}: merge some of them"
         raise SpecError(msg)
     problems = [problem for part in model.parts for problem in _degenerate(part)]
     if problems:
@@ -148,7 +170,7 @@ def check_model(model: ModelSpec) -> None:
         height, width = model.atlas
         msg = f"faces outside the {width}x{height} atlas: {', '.join(outside)}; fix their 'uv'"
         raise SpecError(msg)
-    overlaps = overlapping_faces(model)
+    overlaps = [] if model.shared_uv else overlapping_faces(model)
     if overlaps:
         a, b = overlaps[0]
         msg = (
@@ -158,14 +180,18 @@ def check_model(model: ModelSpec) -> None:
         raise SpecError(msg)
 
 
-def resolve_model(model: str | ModelSpec) -> ModelSpec:
+def resolve_model(model: str | ModelSpec, *, small: bool = False) -> ModelSpec:
     """The model to paint: a vanilla one by name, or a new one placed and checked.
+
+    Args:
+        model: The name or the model.
+        small: It is an item: its atlas may be smaller than a mob's.
 
     Raises:
         SpecError: Unknown name, or a new model that does not fit or is not valid.
     """
     if isinstance(model, str):
         return get_model(model).model
-    placed = pack_uvs(model)
+    placed = pack_uvs(model, SMALL_ATLAS_SIZES if small else ATLAS_SIZES)
     check_model(placed)
     return placed

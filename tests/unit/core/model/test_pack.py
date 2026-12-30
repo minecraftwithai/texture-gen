@@ -78,8 +78,8 @@ def test_pack_respects_a_given_size() -> None:
 
 
 def test_too_big_to_fit() -> None:
-    data = {"parts": [{"name": "a", "cubes": [_box((100, 100, 40))]}]}
-    with pytest.raises(SpecError, match="do not fit in a 256x256 atlas"):
+    data = {"parts": [{"name": "a", "cubes": [_box((500, 500, 40))]}]}
+    with pytest.raises(SpecError, match="do not fit in a 1024x1024 atlas"):
         pack_uvs(_model(data))
 
 
@@ -88,8 +88,8 @@ def test_too_big_to_fit() -> None:
     [
         ({"parts": [{"name": "a", "cubes": [_box((8, 0, 0))]}]}, r"a\[0\] has size \[8, 0, 0\]"),
         (
-            {"parts": [{"name": "a", "cubes": [_box((4, 4, 4))] * 65}]},
-            "65 boxes, more than 64",
+            {"parts": [{"name": "a", "cubes": [_box((4, 4, 4))] * 257}]},
+            "257 boxes, more than 256",
         ),
         (
             {

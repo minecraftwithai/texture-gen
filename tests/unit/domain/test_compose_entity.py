@@ -25,10 +25,10 @@ def test_entity_needs_a_model() -> None:
         TextureSpec.model_validate(data)
 
 
-def test_model_only_for_entities() -> None:
-    data = frost_creeper(kind="item")
+def test_a_block_has_no_model() -> None:
+    data = frost_creeper(kind="block")
     data["compose"]["layers"] = [{"material": "ice"}]
-    with pytest.raises(ValidationError, match="only used with kind='entity'"):
+    with pytest.raises(ValidationError, match="only used with kind='entity' or kind='item'"):
         TextureSpec.model_validate(data)
 
 

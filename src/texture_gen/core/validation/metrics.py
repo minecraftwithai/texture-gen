@@ -5,7 +5,6 @@ from numpy.typing import NDArray
 from scipy import ndimage
 
 from texture_gen.core.color.oklab import delta_e, srgb_to_oklab
-from texture_gen.core.color.quantize import ALPHA_THRESHOLD
 from texture_gen.core.downscale.base import make_grid
 from texture_gen.core.model.uv import solid_mask
 from texture_gen.core.reference import reference_distance
@@ -29,8 +28,8 @@ _EIGHT_CONNECTED = np.ones((3, 3), dtype=bool)
 
 
 def opaque_mask(img: RGBAImage) -> Mask:
-    """Pixels that count as opaque (alpha >= 128)."""
-    return np.asarray(img[..., 3] >= ALPHA_THRESHOLD, dtype=np.bool_)
+    """Pixels that are painted: every visible one (alpha > 0), see-through ones too (SPEC-027)."""
+    return np.asarray(img[..., 3] > 0, dtype=np.bool_)
 
 
 def _rgb_codes(img: RGBAImage) -> NDArray[np.int64]:
@@ -168,7 +167,7 @@ def measure(img: RGBAImage, ctx: ValidationContext) -> Metrics:
     """Measure every metric that applies to ``ctx.kind`` (the others stay ``None``).
 
     Args:
-        img: RGBA image ``(H, W, 4)``; alpha >= 128 is opaque.
+        img: RGBA image ``(H, W, 4)``; any alpha above 0 counts as painted.
         ctx: Kind, palette, reference mask and tiling expectation.
 
     Returns:

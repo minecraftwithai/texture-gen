@@ -7,6 +7,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from texture_gen.core.reference import Clusters
+from texture_gen.domain.animation import Timing
 from texture_gen.domain.color import Palette
 from texture_gen.domain.report import Report
 from texture_gen.domain.spec import TextureSpec
@@ -29,7 +30,11 @@ class PipelineContext:
         emissive: Glowing layer of an entity painted on a model, if a material is emissive.
         comparison: Game texture to show next to the result (``compare_with``, SPEC-023).
         palette: Resolved palette.
-        faces: Texture per face; items and reference blocks use ``Face.ALL`` only.
+        faces: Texture per face; items and reference blocks use ``Face.ALL`` only. The first
+            frame of an animated one.
+        frames: Every frame per face, when the texture is animated (SPEC-029).
+        timing: Order and duration of the frames.
+        vanilla_frames: Frames the game's texture has (mode='vanilla').
         report: Validation report.
         preview: Preview sheet.
         timings: Seconds spent per stage, in execution order.
@@ -45,6 +50,9 @@ class PipelineContext:
     comparison: RGBAImage | None = None
     palette: Palette | None = None
     faces: Mapping[Face, RGBAImage] = field(default_factory=dict)
+    frames: Mapping[Face, tuple[RGBAImage, ...]] = field(default_factory=dict)
+    timing: Timing | None = None
+    vanilla_frames: int = 1
     report: Report | None = None
     preview: RGBAImage | None = None
     timings: Mapping[str, float] = field(default_factory=dict)

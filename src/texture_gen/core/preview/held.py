@@ -9,22 +9,28 @@ Units are model pixels (16 per block). Hand points end up in the Blockbench spac
 """
 
 import math
+from collections.abc import Callable
+from dataclasses import dataclass
 from functools import cache
 
 import numpy as np
 from numpy.typing import NDArray
 
-from texture_gen.core.model import resolve_model
+from texture_gen.core.model import HeldShape, display_matrix, resolve_model
+from texture_gen.core.model.geometry import cube_corners
 from texture_gen.core.model.uv import face_rects
 from texture_gen.core.preview.canvas import check_rgba
 from texture_gen.core.preview.model3d import (
+    FACE_LIGHT,
     Points,
     draw_points,
+    lit,
     model_samples,
     paint_nearest,
     sample_density,
 )
 from texture_gen.core.preview.sheet import Panel
+from texture_gen.core.preview.upscale import zoom_to
 from texture_gen.domain.hand import HandPose, HeldParent, ItemDisplay
 from texture_gen.domain.model import CubeFace, ModelSpec, Vec3
 from texture_gen.domain.types import RGBAImage
@@ -55,6 +61,8 @@ def displays(pose: HeldPose) -> tuple[ItemDisplay, ItemDisplay]:
 
 ITEM_UNITS = 16.0
 """Side of an item in model pixels, whatever its texture size."""
+MAX_HELD_SIDE = 256
+"""Larger item textures are reduced first: the hand is drawn smaller than that anyway."""
 EDGE_LIGHT = 0.7
 """Light of the item's 1 px thick edges; the large faces keep the texture's colors."""
 
@@ -71,6 +79,8 @@ FIRST_PERSON_SIZE = (180, 320)
 SKY, GROUND, CROSSHAIR = (140, 178, 226), (106, 142, 78), (235, 235, 235)
 
 THIRD_PERSON_SCALE = 6
+ICON_SCALE = 6
+"""Screen pixels per item pixel: the inventory slot of a 3D item, enlarged."""
 THIRD_PERSON_VIEWS: tuple[tuple[str, float, float], ...] = (
     ("3RD SIDE", 90.0, 0.0),
     ("3RD FRONT", 35.0, 15.0),
@@ -116,8 +126,7 @@ def item_samples(img: RGBAImage, density: int) -> Samples:
         x = (cols[:, None] + s) * texel
         y = ITEM_UNITS - (rows[:, None] + t) * texel
         points.append(np.stack([x, y, np.broadcast_to(8 + z, x.shape)], axis=-1).reshape(-1, 3))
-        lit = np.rint(img[rows, cols, :3] * light).astype(np.uint8)
-        colors.append(np.repeat(lit, len(s), axis=0))
+        colors.append(np.repeat(lit(img[rows, cols], light), len(s), axis=0))
 
     s, t = (g.ravel() for g in np.meshgrid(steps, steps))
     for z in (-0.5, 0.5):
@@ -133,18 +142,60 @@ def item_samples(img: RGBAImage, density: int) -> Samples:
 
 def _displayed(pts: Points, display: ItemDisplay) -> Points:
     """Apply a ``display`` entry around the item's center, as the game does."""
-    rx, ry, rz = display.rotation
-    turn = _turn(0, rx) @ _turn(1, ry) @ _turn(2, rz)
+    turn = display_matrix(display.rotation)
     placed = (pts - ITEM_UNITS / 2) * display.scale @ turn.T + np.array(display.translation)
     return np.asarray(placed, dtype=np.float64)
 
 
 def in_right_hand(pts: Points, pose: HeldPose) -> Points:
     """Item points placed in the right hand of the mannequin (Blockbench space)."""
-    _, display = displays(pose)
+    return _in_hand(pts, displays(pose)[1])
+
+
+def _in_hand(pts: Points, display: ItemDisplay) -> Points:
     hand = (_displayed(pts, display) + _HAND) @ (_turn(0, -90.0) @ _turn(1, 180.0)).T
     x, y, z = (hand @ _turn(0, _ARM_ANGLE).T + _ARM_PIVOT).T
     return np.stack([-x, 24.0 - y, z], axis=-1)
+
+
+@dataclass(frozen=True, eq=False)
+class _Held:
+    """An item in the hand, flat or 3D.
+
+    Attributes:
+        samples: Its points and colors, with so many samples per item pixel.
+        corners: Points around it, to know how close to the camera it gets.
+        first: Its pose in first person.
+        third: Its pose in third person.
+    """
+
+    samples: Callable[[int], Samples]
+    corners: Points
+    first: ItemDisplay
+    third: ItemDisplay
+
+
+def _flat(img: RGBAImage, pose: HeldPose) -> _Held:
+    first, third = displays(pose)
+    corners = np.array([[x, y, 8.0] for x in (0.0, 16.0) for y in (0.0, 16.0)])
+    return _Held(lambda density: item_samples(img, density), corners, first, third)
+
+
+def _solid(atlas: RGBAImage, model: ModelSpec, shape: HeldShape) -> _Held:
+    # Lit as the item stands in the hand, not as it lies in the model.
+    light = {face: FACE_LIGHT[side] for face, side in shape.ups.items()}
+
+    def samples(density: int) -> Samples:
+        points, colors = model_samples(atlas, model, math.ceil(density * shape.zoom), light)
+        return shape.place(points), colors
+
+    boxes = [cube_corners(cube) for part in model.parts for cube in part.cubes]
+    return _Held(
+        samples,
+        shape.place(np.concatenate(boxes)),
+        shape.displays["firstperson_righthand"],
+        shape.displays["thirdperson_righthand"],
+    )
 
 
 @cache
@@ -181,28 +232,34 @@ def third_person(img: RGBAImage, pose: HeldPose, yaw: float, pitch: float) -> RG
     Returns:
         An RGBA image, transparent around the figure.
     """
+    return _third_person(_flat(img, pose), yaw, pitch)
+
+
+def _third_person(held: _Held, yaw: float, pitch: float) -> RGBAImage:
     model, atlas = _mannequin()
     density = sample_density(THIRD_PERSON_SCALE)
     body, body_colors = model_samples(atlas, model, density)
-    _, display = displays(pose)
-    item, item_colors = item_samples(img, math.ceil(density * max(1.0, display.scale)))
-    pts = np.concatenate([body, in_right_hand(item, pose)])
+    item, item_colors = held.samples(math.ceil(density * max(1.0, held.third.scale)))
+    pts = np.concatenate([body, _in_hand(item, held.third)])
     colors = np.concatenate([body_colors, item_colors])
     return draw_points(pts, colors, yaw, pitch, THIRD_PERSON_SCALE)
 
 
 def first_person(img: RGBAImage, pose: HeldPose) -> RGBAImage:
     """The player's own screen, standing still with the item in the right hand."""
+    return _first_person(_flat(img, pose))
+
+
+def _first_person(held: _Held) -> RGBAImage:
     height, width = FIRST_PERSON_SIZE
     out = np.full((height, width, 4), 255, dtype=np.uint8)
     out[: height // 2, :, :3] = SKY
     out[height // 2 :, :, :3] = GROUND
     focal = height / 2 / math.tan(math.radians(_FOV / 2))
-    display, _ = displays(pose)
-    corners = np.array([[x, y, 8.0] for x in (0.0, 16.0) for y in (0.0, 16.0)])
-    nearest = -(_displayed(corners, display) + _CAMERA_OFFSET)[:, 2].max()
+    display = held.first
+    nearest = -(_displayed(held.corners, display) + _CAMERA_OFFSET)[:, 2].max()
     density = sample_density(focal * display.scale / max(float(nearest), 2.0))
-    pts, colors = item_samples(img, density)
+    pts, colors = held.samples(density)
     x, y, z = (_displayed(pts, display) + _CAMERA_OFFSET).T
     depth = -z
     safe = np.maximum(depth, _NEAR)
@@ -219,8 +276,25 @@ def first_person(img: RGBAImage, pose: HeldPose) -> RGBAImage:
 def held_row(img: RGBAImage, pose: HeldPose) -> list[Panel]:
     """The preview row ``1ST PERSON | 3RD SIDE | 3RD FRONT`` of an item in the hand."""
     check_rgba(img, "item texture")
+    img = zoom_to(img, MAX_HELD_SIDE).image
+    return _row(_flat(img, pose))
+
+
+def _row(held: _Held) -> list[Panel]:
     views = [
-        Panel(label, third_person(img, pose, yaw, pitch))
-        for label, yaw, pitch in THIRD_PERSON_VIEWS
+        Panel(label, _third_person(held, yaw, pitch)) for label, yaw, pitch in THIRD_PERSON_VIEWS
     ]
-    return [Panel("1ST PERSON", first_person(img, pose)), *views]
+    return [Panel("1ST PERSON", _first_person(held)), *views]
+
+
+def held_model_row(atlas: RGBAImage, model: ModelSpec, shape: HeldShape) -> list[Panel]:
+    """The same row for a 3D item; without a flat icon, also how the inventory shows it."""
+    held = _solid(atlas, model, shape)
+    row = _row(held)
+    if "gui" in shape.displays:
+        gui = shape.displays["gui"]
+        points, colors = held.samples(sample_density(ICON_SCALE * gui.scale))
+        # The inventory looks from the other side of the item.
+        icon = draw_points(_displayed(points, gui), colors, 180.0, 0.0, ICON_SCALE)
+        row.append(Panel("INVENTORY", icon))
+    return row

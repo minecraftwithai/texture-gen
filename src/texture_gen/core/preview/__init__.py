@@ -16,6 +16,7 @@ from texture_gen.core.preview.canvas import (
 from texture_gen.core.preview.cube import iso_cube
 from texture_gen.core.preview.font import render_text
 from texture_gen.core.preview.grid import atlas_grid_overlay, pixel_grid_overlay
+from texture_gen.core.preview.motion import frames_row, gif_frames
 from texture_gen.core.preview.sheet import (
     MAX_SHEET_SIDE,
     Panel,
@@ -36,7 +37,7 @@ from texture_gen.core.preview.swatches import (
     top_color_swatches,
     used_colors,
 )
-from texture_gen.core.preview.upscale import tile_grid, upscale
+from texture_gen.core.preview.upscale import Zoom, tile_grid, upscale, zoom_to
 
 __all__ = [
     "CHECKER_DARK",
@@ -48,6 +49,7 @@ __all__ = [
     "SLOT_DARK",
     "SLOT_LIGHT",
     "Panel",
+    "Zoom",
     "atlas_grid_overlay",
     "block_panels",
     "block_sheet",
@@ -55,7 +57,9 @@ __all__ = [
     "compose_sheet",
     "entity_panels",
     "entity_sheet",
+    "frames_row",
     "game_row",
+    "gif_frames",
     "inventory_slot",
     "iso_cube",
     "item_panels",
@@ -68,4 +72,5 @@ __all__ = [
     "top_color_swatches",
     "upscale",
     "used_colors",
+    "zoom_to",
 ]

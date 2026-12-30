@@ -50,6 +50,14 @@ def fake_animation() -> RGBAImage:
     return np.concatenate(frames, axis=0)
 
 
+def fake_glass() -> RGBAImage:
+    """Stained glass: a stronger frame around a fainter pane, both see-through."""
+    img = np.zeros((16, 16, 4), dtype=np.uint8)
+    img[:] = (153, 51, 51, 102)
+    img[[0, -1]] = img[:, [0, -1]] = (153, 51, 51, 191)
+    return img
+
+
 GREEN = ("#2d5a1e", "#3f7f2a", "#57a83a", "#7fd15a")
 MOB_SIZE = (32, 64)  # (height, width): a 64x32 entity atlas
 MOB_HEAD = (slice(0, 16), slice(0, 32))  # green skin
@@ -81,6 +89,7 @@ DEFAULT_TEXTURES = {
     "block/stone": fake_stone,
     "block/diamond_ore": fake_ore,
     "block/sea_lantern": fake_animation,
+    "block/red_stained_glass": fake_glass,
     "item/diamond_sword": fake_sword,
     "entity/test_mob/test_mob": fake_mob,
 }
@@ -101,7 +110,10 @@ def jar_bytes(textures: dict[str, RGBAImage] | None = None) -> bytes:
         jar.writestr("version.json", "{}")
         for name, img in textures.items():
             jar.writestr(f"assets/minecraft/textures/{name}.png", png_bytes(img))
-        jar.writestr("assets/minecraft/textures/block/sea_lantern.png.mcmeta", "{}")
+        jar.writestr(
+            "assets/minecraft/textures/block/sea_lantern.png.mcmeta",
+            json.dumps({"animation": {"frametime": 5, "frames": [0, {"index": 1, "time": 9}]}}),
+        )
     return buffer.getvalue()
 
 

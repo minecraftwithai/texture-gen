@@ -19,7 +19,7 @@ Arquitetura geral: [`../PLAN.md`](../PLAN.md).
 | [007](SPEC-007-postprocess.md) | Pós-processamento | 2 | 002 | ✅ | Done |
 | [008](SPEC-008-validation.md) | Validação e métricas | 2 | 001, 002 | ✅ | Done |
 | [009](SPEC-009-preview.md) | Prévias | 2 | 001, 002 | ✅ | Done |
-| [010](SPEC-010-minecraft-export.md) | Export Minecraft | 4 | 001 | — | Todo |
+| [010](SPEC-010-minecraft-export.md) | Export Minecraft | 4 | 001, 029, 031 | — | Review |
 | [011](SPEC-011-pipeline-service.md) | Pipeline e TextureService | 4 | 003–009 | ✅ | Done |
 | [012](SPEC-012-cli.md) | CLI `texgen` | 5 | 011 | — | Todo |
 | [013](SPEC-013-mcp-server.md) | MCP server | 5 | 011 | ✅ | Review |
@@ -34,12 +34,20 @@ Arquitetura geral: [`../PLAN.md`](../PLAN.md).
 | [022](SPEC-022-free-drawing.md) | Desenho livre em grade e fim dos geradores procedurais | 3 | 018, 019, 020, 011, 013 | — | Review |
 | [023](SPEC-023-bands-compare.md) | Faixas calculadas e comparação com o jogo | 3 | 022 | — | Done |
 | [024](SPEC-024-in-hand-preview.md) | Prévia do item na mão | 3 | 009, 020, 023 | — | Done |
+| [025](SPEC-025-editable-drawings.md) | Importar pixel art e editar desenhos prontos | 3 | 016, 022 | — | Review |
+| [026](SPEC-026-free-sizes.md) | Tamanhos livres | 3 | 001, 009, 025 | — | Review |
+| [027](SPEC-027-partial-transparency.md) | Transparência parcial | 3 | 022, 025 | — | Review |
+| [028](SPEC-028-tapered-shapes.md) | Formas que engrossam e afinam | 3 | 022, 023, 027 | — | Review |
+| [029](SPEC-029-animated-textures.md) | Texturas animadas | 3 | 016, 022, 026 | — | Review |
+| [030](SPEC-030-import-models.md) | Abrir modelos do Blockbench | 3 | 021, 025, 026 | — | Review |
+| [031](SPEC-031-hand-models.md) | Itens 3D para a mão | 3 | 021, 024, 030 | — | Review |
+| [032](SPEC-032-chat-images.md) | Imagens do Chat | 5 | 013, 025 | — | Review |
 
 Status possíveis: `Todo` → `In progress` → `Review` → `Done` (ou `Blocked`, com motivo; `Superseded`, com a SPEC que substitui).
 
 ## Ordem sugerida
 `000 → 001 → 002 → 003 → 004 → 007 → 008 → 009 → 005 (stone, ore) → 011 → 013` (**MVP**)
-`→ 016 → 017 → 018 → 019 → 020 → 021 → 022 → 023 → 024 → 010 → 012 → 014 → 015` (a 022 substitui a 005 e a 006)
+`→ 016 → 017 → 018 → 019 → 020 → 021 → 022 → 023 → 024 → 025 → 026 → 027 → 028 → 029 → 030 → 031 → 010 → 032 → 012 → 014 → 015` (a 022 substitui a 005 e a 006)
 
 ## Template
 

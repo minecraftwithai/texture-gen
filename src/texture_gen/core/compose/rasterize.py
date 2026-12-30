@@ -5,9 +5,9 @@ from itertools import pairwise
 import numpy as np
 from numpy.typing import NDArray
 
+from texture_gen.core.compose.taper import taper_cells
 from texture_gen.core.reference import Clusters, fit_labels
 from texture_gen.domain.compose import (
-    EMPTY_CELL,
     Band,
     Drawing,
     Ellipse,
@@ -19,7 +19,9 @@ from texture_gen.domain.compose import (
     Rect,
     Region,
     Shape,
+    Taper,
 )
+from texture_gen.domain.sprite import EMPTY_CELL, SpriteShape
 from texture_gen.errors import SpecError
 
 type Mask = NDArray[np.bool_]
@@ -145,7 +147,7 @@ def drawing_cells(shape: Drawing, height: int, width: int, mirror: str = "none")
     """The characters of a drawing on a ``height × width`` canvas (clipped to it).
 
     Args:
-        shape: The drawing: a grid or a band.
+        shape: The drawing: a grid, a band or a taper.
         height: Canvas height.
         width: Canvas width.
         mirror: Also place the mirror image: ``'x'`` left-right, ``'y'`` top-bottom. Where both
@@ -154,11 +156,13 @@ def drawing_cells(shape: Drawing, height: int, width: int, mirror: str = "none")
     Returns:
         ``(height, width)`` characters, ``'.'`` where there is no paint.
     """
-    cells = (
-        _grid_cells(shape, height, width)
-        if isinstance(shape, Grid)
-        else _band_cells(shape, height, width)
-    )
+    match shape:
+        case Grid():
+            cells = _grid_cells(shape, height, width)
+        case Band():
+            cells = _band_cells(shape, height, width)
+        case Taper():
+            cells = taper_cells(shape, height, width)
     if mirror == "none":
         return cells
     flipped = cells[:, ::-1] if mirror == "x" else cells[::-1, :]
@@ -211,6 +215,6 @@ def _geometry(shape: Shape, height: int, width: int) -> Mask:
                 if 0 <= x < width and 0 <= y < height:
                     mask[y, x] = True
             return mask
-        case Region() | Grid() | Band():
+        case Region() | Grid() | Band() | Taper() | SpriteShape():
             msg = f"a {shape.type!r} shape is not drawn from geometry"
             raise SpecError(msg)

@@ -1,5 +1,6 @@
 """Reading reference images and writing PNG textures (the only place that touches image files)."""
 
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
@@ -75,6 +76,35 @@ def load_image(path: Path) -> RGBAImage:
         msg = f"{path} cannot be decoded ({exc}): the file looks truncated or corrupted"
         raise ReferenceImageError(msg) from exc
     return np.array(rgba, dtype=np.uint8)
+
+
+def save_gif(frames: Sequence[RGBAImage], durations: Sequence[int], path: Path) -> None:
+    """Write an animation that repeats forever.
+
+    Args:
+        frames: Opaque images of the same size.
+        durations: Milliseconds each one stays.
+        path: Destination file; missing folders are created.
+
+    Raises:
+        ExportError: If the file cannot be written.
+    """
+    path = Path(path)
+    first, *others = (Image.fromarray(np.ascontiguousarray(img)).convert("RGB") for img in frames)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        first.save(
+            path,
+            format="GIF",
+            save_all=True,
+            append_images=others,
+            duration=list(durations),
+            loop=0,
+            optimize=False,
+        )
+    except OSError as exc:
+        msg = f"cannot write GIF {path}: {exc}. Check that the export folder is writable"
+        raise ExportError(msg) from exc
 
 
 def save_png(img: RGBAImage, path: Path) -> None:

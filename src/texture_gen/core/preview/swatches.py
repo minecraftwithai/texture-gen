@@ -24,11 +24,10 @@ _FRAME = SWATCH + 2
 _TEXT_GAP = 4
 _ROW_GAP = 4
 _COLUMN_GAP = 8
-_OPAQUE_MIN = 128
 
 
 def used_colors(img: RGBAImage, palette: Palette | None = None) -> list[Color]:
-    """The distinct colors of the opaque pixels (alpha >= 128), in display order.
+    """The distinct colors of the visible pixels (alpha > 0), in display order.
 
     Args:
         img: RGBA image.
@@ -39,7 +38,7 @@ def used_colors(img: RGBAImage, palette: Palette | None = None) -> list[Color]:
         Colors ordered by palette position, then by OKLab lightness (ties by RGB).
     """
     check_rgba(img)
-    pixels = img[img[..., 3] >= _OPAQUE_MIN][:, :3]
+    pixels = img[img[..., 3] > 0][:, :3]
     rgb = np.unique(pixels, axis=0)
     if len(rgb) == 0:
         return []

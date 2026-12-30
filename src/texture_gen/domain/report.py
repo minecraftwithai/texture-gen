@@ -7,6 +7,7 @@ from typing import Any
 from pydantic import Field
 
 from texture_gen.domain.base import DomainModel
+from texture_gen.domain.export import ExportResult
 from texture_gen.domain.spec import TextureSpec
 from texture_gen.domain.types import Severity
 
@@ -128,7 +129,16 @@ class TextureResult(DomainModel):
     texture_paths: tuple[Path, ...] = Field(description="Generated texture PNGs (one per face).")
     preview_paths: tuple[Path, ...] = Field(description="Preview sheets for review.")
     report: Report = Field(description="Validation report.")
+    animation_path: Path | None = Field(
+        default=None, description="Animated texture: a GIF that plays it ('<name>.gif')."
+    )
     model_path: Path | None = Field(
         default=None,
         description="Entity painted on a model: the Blockbench project ('<name>.bbmodel').",
+    )
+    exported: ExportResult | None = Field(
+        default=None, description="Files written in the mod, with spec.export."
+    )
+    item_model_path: Path | None = Field(
+        default=None, description="3D item: its model for the game ('<name>.item.json')."
     )

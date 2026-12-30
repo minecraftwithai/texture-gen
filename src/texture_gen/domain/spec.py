@@ -8,13 +8,21 @@ Cross-field rules are field validators on the dependent field, so errors point a
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import Field, ValidationInfo, field_validator, model_validator
+from pydantic import (
+    Field,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
+from texture_gen.domain.animation import Animation, frame_compose
 from texture_gen.domain.base import DomainModel
 from texture_gen.domain.color import SNAKE_CASE, Color, PaletteSpec
 from texture_gen.domain.compose import ComposeSpec
-from texture_gen.domain.hand import HandPose, HeldParent
+from texture_gen.domain.hand import HandPose, HeldModel, HeldParent
 from texture_gen.domain.patch import PixelEdit
+from texture_gen.domain.sizes import MAX_SIZE
 from texture_gen.domain.types import Face, LightDirection, Mode, TextureKind
 from texture_gen.domain.vanilla import ENTITY_PREFIX, VanillaSpec
 
@@ -22,6 +30,19 @@ MODID_PATTERN = r"^[a-z0-9_.-]+$"
 COMPARE_PATTERN = r"^(block|item)/[a-z0-9_]+(/[a-z0-9_]+)*$"
 _REMOVED_MODE = "describe"
 _REMOVED_FIELDS = ("faces", "shape")
+
+
+def _first_message(exc: ValueError) -> str:
+    """The message of a nested validation, without the wrapping of Pydantic."""
+    if isinstance(exc, ValidationError):
+        return str(exc.errors()[0]["msg"]).removeprefix("Value error, ")
+    return str(exc)
+
+
+def _is_3d(info: ValidationInfo) -> bool:
+    """Whether the spec being checked paints a model."""
+    compose = info.data.get("compose")
+    return compose is not None and compose.model is not None
 
 
 def _check_entity_prefix(field: str, texture: str, kind: TextureKind) -> None:
@@ -149,9 +170,30 @@ class ExportSpec(DomainModel):
         pattern=MODID_PATTERN,
         description="Mod id (Minecraft namespace): lowercase letters, digits, '_', '.', '-'.",
     )
-    root: Path = Field(description="Resources folder that contains (or will contain) 'assets/'.")
+    root: Path = Field(
+        description=(
+            "Resources folder of the mod, the one that contains (or will contain) 'assets/', e.g. "
+            "'.../src/main/resources'. The project folder works too."
+        )
+    )
     overwrite: bool = Field(default=False, description="Replace existing texture/model files.")
     dry_run: bool = Field(default=False, description="Report what would be written, write nothing.")
+    display_name: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Name shown in the game (en_us.json). Null: from 'name', e.g. 'Cyan Ore'.",
+    )
+    block_state: Literal["auto", "simple", "axis", "facing"] = Field(
+        default="auto",
+        description=(
+            "How a block is placed. 'simple': always the same; 'axis': lies on its side like a "
+            "log; 'facing': its front turns to the player. 'auto': 'facing' with a front face, "
+            "else 'simple'. It must match the block's code."
+        ),
+    )
+    item_definitions: bool = Field(
+        default=True, description="Write items/<name>.json, for Minecraft 1.21.4 and later."
+    )
 
 
 class TextureSpec(DomainModel):
@@ -169,14 +211,18 @@ class TextureSpec(DomainModel):
     kind: TextureKind = Field(
         description=(
             "'item', 'block' or 'entity' (a mob texture atlas: mode='vanilla' to recolor one, "
-            "mode='compose' with compose.model to paint a new one)."
+            "mode='compose' with compose.model to paint a new one). An item with compose.model is "
+            "3D in the hand."
         )
     )
-    size: Literal[16, 32, 64] = Field(
+    size: int = Field(
         default=16,
+        ge=1,
+        le=MAX_SIZE,
         description=(
-            "Texture size in pixels (square). 16 is the vanilla size. Ignored for kind='entity', "
-            "which keeps the size of the vanilla texture or model (e.g. 64x32)."
+            "Texture size in pixels (square). Any size works, but prefer the game's own: 16 "
+            "(almost every item and block) or 32 (more detail); 64 is rare. Ignored for "
+            "kind='entity' and 3D items, which keep the size of the vanilla texture or model."
         ),
     )
     seed: int = Field(
@@ -213,6 +259,15 @@ class TextureSpec(DomainModel):
     )
     palette: PaletteSpec = Field(default_factory=PaletteSpec, description="Allowed colors.")
     post: PostSpec = Field(default_factory=PostSpec, description="Post-processing.")
+    animation: Animation | Literal["vanilla"] | None = Field(
+        default=None,
+        description=(
+            "Items and blocks that move, like the game's lava, fire and sea lantern. 'vanilla' "
+            "(with mode='vanilla'): keep every frame and the timing of the game's texture. An "
+            "object: drawn 'frames' or calculated 'effects', e.g. {'effects': [{'type': 'pulse', "
+            "'colors': ['g']}], 'count': 8, 'frametime': 3}. Null: a still texture."
+        ),
+    )
     compare_with: str | None = Field(
         default=None,
         pattern=COMPARE_PATTERN,
@@ -222,13 +277,14 @@ class TextureSpec(DomainModel):
             "change the texture. Items and blocks only; needs the user's Minecraft."
         ),
     )
-    in_hand: HeldParent | HandPose | None = Field(
+    in_hand: HeldParent | HandPose | HeldModel | None = Field(
         default=None,
         description=(
             "Items only: also show the item in the player's hand in the preview (first person, "
             "and as other players see it). 'handheld' for tools, weapons and staffs, 'generated' "
             "for other items: the parent of the item's model in the mod. An object sets a custom "
-            "pose (larger, shifted, leaning). It does not change the texture."
+            "pose (larger, shifted, leaning). It does not change the texture. For a 3D item (with "
+            "compose.model): {'grip': [x, y, z], 'tip': 'up', 'icon': '<flat texture>'}."
         ),
     )
     edits: dict[Face, tuple[PixelEdit, ...]] = Field(
@@ -240,7 +296,11 @@ class TextureSpec(DomainModel):
         ),
     )
     export: ExportSpec | None = Field(
-        default=None, description="Export to a mod's assets. Null: only write to the work dir."
+        default=None,
+        description=(
+            "Also write it in a mod's assets every time it is generated. Null (better while "
+            "drawing): only the work dir; export it once it is approved."
+        ),
     )
 
     @model_validator(mode="before")
@@ -311,21 +371,68 @@ class TextureSpec(DomainModel):
                 _check_entity_prefix("base", value.base, kind)
         return value
 
+    @field_validator("animation")
+    @classmethod
+    def _animation_matches_mode(
+        cls, value: Animation | str | None, info: ValidationInfo
+    ) -> Animation | str | None:
+        if value is None:
+            return value
+        if info.data.get("kind") is TextureKind.ENTITY:
+            msg = (
+                "'animation' is for items and blocks: the game does not animate mob textures "
+                "(a mob moves with its model)"
+            )
+            raise ValueError(msg)
+        if _is_3d(info):
+            msg = "'animation' is for flat items and blocks, not for a 3D item"
+            raise ValueError(msg)
+        mode = info.data.get("mode")
+        if isinstance(value, str):
+            if mode is not Mode.VANILLA:
+                msg = (
+                    "animation='vanilla' keeps the frames of a game texture: it needs "
+                    "mode='vanilla'. Use an object with 'frames' or 'effects'"
+                )
+                raise ValueError(msg)
+            return value
+        if value.frames and mode is not Mode.COMPOSE:
+            msg = "animation.frames are drawn over compose.layers: use mode='compose', or 'effects'"
+            raise ValueError(msg)
+        compose = info.data.get("compose")
+        if compose is not None:
+            for index, frame in enumerate(value.frames):
+                try:
+                    frame_compose(compose, frame)
+                except ValueError as exc:
+                    msg = f"frames[{index}]: {_first_message(exc)}"
+                    raise ValueError(msg) from exc
+        return value
+
     @field_validator("compare_with")
     @classmethod
     def _compare_is_not_for_entities(cls, value: str | None, info: ValidationInfo) -> str | None:
         if value is not None and info.data.get("kind") is TextureKind.ENTITY:
             msg = "'compare_with' is only for items and blocks: the 3D views show a mob"
             raise ValueError(msg)
+        if value is not None and _is_3d(info):
+            msg = "'compare_with' compares flat drawings: use it on the icon of a 3D item"
+            raise ValueError(msg)
         return value
 
     @field_validator("in_hand")
     @classmethod
     def _in_hand_is_for_items(
-        cls, value: HeldParent | HandPose | None, info: ValidationInfo
-    ) -> HeldParent | HandPose | None:
+        cls, value: HeldParent | HandPose | HeldModel | None, info: ValidationInfo
+    ) -> HeldParent | HandPose | HeldModel | None:
         if value is not None and info.data.get("kind") is not TextureKind.ITEM:
             msg = "'in_hand' is only for kind='item'; remove it"
+            raise ValueError(msg)
+        if isinstance(value, HeldModel) and "compose" in info.data and not _is_3d(info):
+            msg = (
+                "in_hand 'grip', 'tip' and 'icon' are for a 3D item: they need compose.model. A "
+                "flat one takes 'handheld', 'generated' or a pose"
+            )
             raise ValueError(msg)
         return value
 
@@ -352,8 +459,9 @@ class TextureSpec(DomainModel):
                 "'iron_golem', 'zombie' or 'creeper' (see list_models)"
             )
             raise ValueError(msg)
-        if value is not None and not is_entity and value.model is not None:
-            msg = "compose.model is only used with kind='entity'; remove it or change the kind"
+        is_block = info.data.get("kind") is TextureKind.BLOCK
+        if value is not None and is_block and value.model is not None:
+            msg = "compose.model is only used with kind='entity' or kind='item'; remove it"
             raise ValueError(msg)
         if value is not None and value.faces and info.data.get("kind") is not TextureKind.BLOCK:
             msg = "compose.faces is only for kind='block'; use compose.layers"

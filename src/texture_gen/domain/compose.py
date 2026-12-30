@@ -11,11 +11,13 @@ row 5).
 
 import re
 from collections import Counter
+from itertools import pairwise
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
     Field,
+    NonNegativeFloat,
     NonNegativeInt,
     PositiveFloat,
     PositiveInt,
@@ -24,25 +26,23 @@ from pydantic import (
 )
 
 from texture_gen.domain.base import DomainModel
-from texture_gen.domain.color import SNAKE_CASE, Color
+from texture_gen.domain.color import SNAKE_CASE, Color, check_visible
 from texture_gen.domain.model import ModelSpec, PartFace
+from texture_gen.domain.sprite import EMPTY_CELL, LegendKey, SpriteShape
 from texture_gen.domain.types import Face
 
 PATTERN_PATTERN = r"^(flat|noise|vanilla:(block|item)/[a-z0-9_]+(/[a-z0-9_]+)*)$"
 VANILLA_PATTERN_PREFIX = "vanilla:"
 REF_PREFIX = "ref:"
 REF_PATTERN = r"^ref:[0-9]+$"
-EMPTY_CELL = "."
-"""Grid character that paints nothing."""
-LEGEND_KEY_PATTERN = r"^[!-\-/-~]$"
-"""One visible ASCII character other than ``.``."""
-_OPAQUE = 255
+_MIN_STEP = 1e-6
 _FACE_COVERAGE = frozenset({Face.TOP, Face.SIDE})
 _HEX_LIKE = re.compile(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})")
 
 # Plain aliases (not ``type``): they stay inline in the JSON Schema, without undocumented $defs.
 Point = tuple[float, float]
 PixelPoint = tuple[int, int]
+Share = Annotated[float, Field(ge=0.0, le=1.0)]
 RefColor = Annotated[str, Field(pattern=REF_PATTERN)]
 """A color group of the reference image, ``'ref:N'`` (SPEC-019)."""
 
@@ -60,7 +60,8 @@ class MaterialSpec(DomainModel):
     color: Color | RefColor = Field(
         description=(
             "Base (middle) tone of the material's ramp: '#RRGGBB', or 'ref:N' for color group N "
-            "of the reference image (see analyze_reference)."
+            "of the reference image (see analyze_reference). '#RRGGBBAA' makes every shade "
+            "see-through (ice, ghosts)."
         )
     )
     shades: int = Field(
@@ -101,6 +102,13 @@ class MaterialSpec(DomainModel):
             "that glows in the dark (eyes, cracks with light)."
         ),
     )
+
+    @field_validator("color")
+    @classmethod
+    def _visible_color(cls, value: Color | str) -> Color | str:
+        if isinstance(value, Color):
+            check_visible(value, "material color")
+        return value
 
 
 class Fill(DomainModel):
@@ -282,17 +290,102 @@ class Band(DomainModel):
         return self
 
 
+class Taper(DomainModel):
+    """A shape that thickens and thins along an axis: clubs, horns, bottles, teeth (SPEC-028).
+
+    It is worked out, not counted: both sides of the axis always match.
+    """
+
+    type: Literal["taper"] = Field(default="taper", description="Shape kind.")
+    points: tuple[Point, ...] = Field(
+        min_length=2,
+        description=(
+            "Pixels [[x, y], ...] the axis goes through, from start to end; 3 or more make a "
+            "curve (a horn). [7.5, 0] is between columns 7 and 8, for an even width."
+        ),
+    )
+    widths: tuple[tuple[Share, NonNegativeFloat], ...] = Field(
+        min_length=1,
+        description=(
+            "Width in pixels at points of the axis, [[position from 0 (start) to 1 (end), "
+            "width], ...], e.g. [[0, 2], [0.5, 3], [0.8, 7], [1, 6]]. Measured across the axis."
+        ),
+    )
+    section: str = Field(
+        min_length=1,
+        description=(
+            "Tones across the shape in characters of 'legend', light side (top left) first, "
+            "e.g. 'lmmd'. They stretch and shrink with the width. '.' paints nothing."
+        ),
+    )
+    outline: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=2,
+        description=(
+            "Character of the 1 px edge, or two: the light side's and the dark side's, e.g. "
+            "'ok'. Where the shape is a thin line there is no edge. Null: no edge."
+        ),
+    )
+    smooth: bool = Field(
+        default=True,
+        description="Curve between the points and between the widths. False: straight pieces.",
+    )
+    cap: Literal["flat", "round"] = Field(
+        default="flat", description="Both ends: cut straight, or rounded beyond the axis."
+    )
+
+    @field_validator("points")
+    @classmethod
+    def _has_an_axis(cls, points: tuple[Point, ...]) -> tuple[Point, ...]:
+        if len(set(points)) == 1:
+            msg = "every point of the axis is the same: a taper needs a direction"
+            raise ValueError(msg)
+        return points
+
+    @field_validator("widths")
+    @classmethod
+    def _positions_go_up(
+        cls, widths: tuple[tuple[float, float], ...]
+    ) -> tuple[tuple[float, float], ...]:
+        at = [position for position, _ in widths]
+        if any(b - a < _MIN_STEP for a, b in pairwise(at)):
+            msg = f"the positions of 'widths' must go up from 0 to 1, got {at}"
+            raise ValueError(msg)
+        if all(width == 0 for _, width in widths):
+            msg = "every width is 0: the shape would be empty"
+            raise ValueError(msg)
+        return widths
+
+
 Shape = Annotated[
-    Fill | Rect | Ellipse | Polygon | Line | Pixels | Region | Grid | Band,
+    Fill | Rect | Ellipse | Polygon | Line | Pixels | Region | Grid | Band | Taper | SpriteShape,
     Field(discriminator="type"),
 ]
-Drawing = Grid | Band
+Drawing = Grid | Band | Taper
 """Shapes written with characters of ``compose.legend``."""
 
 
 def drawing_text(shape: Drawing) -> tuple[str, ...]:
-    """The characters of a drawing: the rows of a grid or the sections of a band."""
-    return shape.rows if isinstance(shape, Grid) else shape.sections
+    """The characters of a drawing: rows of a grid, sections of a band, tones of a taper."""
+    match shape:
+        case Grid():
+            return shape.rows
+        case Band():
+            return shape.sections
+        case Taper():
+            return (shape.section, shape.outline or "")
+
+
+def _place(shape: Drawing, text: int, character: int) -> str:
+    """Where a character of :func:`drawing_text` is, in the words of the shape's fields."""
+    match shape:
+        case Grid():
+            return f"row {text}, column {character}"
+        case Band():
+            return f"section {text}, character {character}"
+        case Taper():
+            return f"'{('section', 'outline')[text]}', character {character}"
 
 
 class LayerSpec(DomainModel):
@@ -302,7 +395,9 @@ class LayerSpec(DomainModel):
         default_factory=Fill,
         description=(
             "What to paint, by 'type': 'grid' (free drawing, one character per pixel), 'band' (a "
-            "cross-section along an axis: blades, handles) or a shape "
+            "cross-section along an axis: blades, handles), 'taper' (thickens and thins along an "
+            "axis: clubs, horns, bottles), 'sprite' (a ready-made drawing: "
+            "imported pixel art or a game texture, to edit) or a shape "
             "filled with 'material': fill, rect, ellipse, polygon, line, pixels or region."
         ),
     )
@@ -310,8 +405,8 @@ class LayerSpec(DomainModel):
         default=None,
         pattern=SNAKE_CASE,
         description=(
-            "Name of a material in 'materials'. Required, except with 'erase' or a 'grid' or "
-            "'band' shape (its colors come from 'legend')."
+            "Name of a material in 'materials'. Required, except with 'erase' or a 'grid', "
+            "'band', 'taper' or 'sprite' shape (they bring their colors)."
         ),
     )
     shading: Literal["flat", "bevel", "dome"] = Field(
@@ -354,11 +449,12 @@ class LayerSpec(DomainModel):
 
     @model_validator(mode="after")
     def _grid_brings_its_colors(self) -> Self:
-        if not isinstance(self.shape, Drawing):
+        if not isinstance(self.shape, Drawing | SpriteShape):
             return self
         if self.material is not None:
+            source = "'legend'" if isinstance(self.shape, Drawing) else "the sprite"
             msg = (
-                f"a {self.shape.type!r} layer takes its colors from 'legend': remove "
+                f"a {self.shape.type!r} layer takes its colors from {source}: remove "
                 "'material' (a legend character can name a material)"
             )
             raise ValueError(msg)
@@ -380,7 +476,6 @@ class LayerSpec(DomainModel):
 
 MaterialName = Annotated[str, Field(pattern=SNAKE_CASE)]
 ModelName = Annotated[str, Field(pattern=SNAKE_CASE)]
-LegendKey = Annotated[str, Field(pattern=LEGEND_KEY_PATTERN)]
 LegendValue = Color | RefColor | MaterialName
 
 
@@ -415,8 +510,10 @@ class ComposeSpec(DomainModel):
         default_factory=dict,
         description=(
             "What each character of the 'grid' and 'band' layers paints: an exact color "
-            "'#RRGGBB', 'ref:N' (color group N of the reference image) or the name of a "
-            "material, e.g. {'k': '#4a0f1c', 'r': '#b3283a', 's': 'stone'}. '.' is always empty."
+            "'#RRGGBB' ('#RRGGBBAA' for see-through pixels, e.g. '#7fd6ff66' for glass: they "
+            "replace what is below, they do not mix with it), 'ref:N' (color group N of the "
+            "reference image) or the name of a material, e.g. {'k': '#4a0f1c', 'r': '#b3283a', "
+            "'s': 'stone'}. '.' is always empty."
         ),
     )
     materials: dict[MaterialName, MaterialSpec] = Field(
@@ -465,8 +562,10 @@ class ComposeSpec(DomainModel):
 
     @property
     def is_drawn(self) -> bool:
-        """Whether some layer is a drawing (``grid`` or ``band``), to be kept as written."""
-        return any(isinstance(layer.shape, Drawing) for _, layer in self.named_layers())
+        """Whether some layer is a drawing (grid, band, taper, sprite), kept as written."""
+        return any(
+            isinstance(layer.shape, Drawing | SpriteShape) for _, layer in self.named_layers()
+        )
 
     def named_layers(self) -> list[tuple[str, LayerSpec]]:
         """Every layer with its place in the spec: ``'layers[0]'`` or ``'faces.top[0]'``."""
@@ -508,14 +607,10 @@ class ComposeSpec(DomainModel):
 
     @field_validator("legend")
     @classmethod
-    def _opaque_legend(cls, value: dict[str, LegendValue]) -> dict[str, LegendValue]:
+    def _visible_legend(cls, value: dict[str, LegendValue]) -> dict[str, LegendValue]:
         for key, paint in value.items():
-            if isinstance(paint, Color) and paint.rgba[3] != _OPAQUE:
-                msg = (
-                    f"legend {key!r}: colors must be opaque, got {paint.to_hex()!r}; use "
-                    "'#RRGGBB', and '.' for transparent pixels"
-                )
-                raise ValueError(msg)
+            if isinstance(paint, Color):
+                check_visible(paint, f"legend {key!r}")
         return value
 
     @model_validator(mode="after")
@@ -532,7 +627,8 @@ class ComposeSpec(DomainModel):
 
     @model_validator(mode="after")
     def _something_to_paint_with(self) -> Self:
-        if not self.materials and not self.legend:
+        has_sprite = any(isinstance(layer.shape, SpriteShape) for _, layer in self.named_layers())
+        if not self.materials and not self.legend and not has_sprite:
             msg = "set 'legend' (the colors of 'grid' layers) or 'materials' (for shapes), or both"
             raise ValueError(msg)
         return self
@@ -554,13 +650,11 @@ class ComposeSpec(DomainModel):
         for where, layer in self.named_layers():
             if not isinstance(layer.shape, Drawing) or layer.erase:
                 continue
-            is_grid = isinstance(layer.shape, Grid)
             for y, row in enumerate(drawing_text(layer.shape)):
                 for x, char in enumerate(row):
                     if char != EMPTY_CELL and char not in self.legend:
-                        at = f"row {y}, column {x}" if is_grid else f"section {y}, character {x}"
                         msg = (
-                            f"{where} uses {char!r} at {at}, which is not "
+                            f"{where} uses {char!r} at {_place(layer.shape, y, x)}, which is not "
                             f"in 'legend' ({known}); use '.' for no paint"
                         )
                         raise ValueError(msg)
@@ -604,7 +698,7 @@ class ComposeSpec(DomainModel):
     def _layers_use_known_materials(self) -> Self:
         known = ", ".join(f"'{name}'" for name in self.materials)
         for where, layer in self.named_layers():
-            if isinstance(layer.shape, Drawing):
+            if isinstance(layer.shape, Drawing | SpriteShape):
                 continue
             if layer.material is None and not layer.erase:
                 msg = f"{where} needs 'material' (one of {known}) or erase: true"
