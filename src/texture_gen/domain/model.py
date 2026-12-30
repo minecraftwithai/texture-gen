@@ -11,6 +11,7 @@ from pydantic import Field, NonNegativeInt, PositiveInt, model_validator
 
 from texture_gen.domain.base import DomainModel
 from texture_gen.domain.color import SNAKE_CASE
+from texture_gen.domain.sizes import MAX_SIZE
 from texture_gen.errors import SpecError
 
 # Plain aliases (not ``type``): they stay inline in the JSON Schema, without undocumented $defs.
@@ -94,10 +95,14 @@ class ModelSpec(DomainModel):
     """A model: its parts and the size of the texture atlas they are mapped to."""
 
     texture_width: PositiveInt | None = Field(
-        default=None, description="Atlas width in pixels. Null: the smallest that fits."
+        default=None,
+        le=MAX_SIZE,
+        description="Atlas width in pixels. Null: the smallest that fits.",
     )
     texture_height: PositiveInt | None = Field(
-        default=None, description="Atlas height in pixels. Null: the smallest that fits."
+        default=None,
+        le=MAX_SIZE,
+        description="Atlas height in pixels. Null: the smallest that fits.",
     )
     parts: tuple[PartSpec, ...] = Field(min_length=1, description="The parts of the model.")
 

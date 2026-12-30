@@ -1,4 +1,6 @@
-"""Nearest-neighbor enlargement with a transparency checker, and n×n tiling."""
+"""Zoom with nearest neighbor and a transparency checker, and n×n tiling."""
+
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -11,6 +13,45 @@ from texture_gen.core.preview.canvas import (
     over,
 )
 from texture_gen.domain.types import RGBAImage
+
+
+@dataclass(frozen=True, eq=False)
+class Zoom:
+    """How a texture is shown in a panel: enlarged, or thinned out when it is larger (SPEC-026).
+
+    Attributes:
+        image: The texture, or one pixel out of ``every`` in each direction.
+        factor: Screen pixels per pixel of ``image``.
+        every: Texture pixels per pixel of ``image``.
+    """
+
+    image: RGBAImage
+    factor: int
+    every: int
+
+    @property
+    def label(self) -> str:
+        """``×4`` (enlarged) or ``1:2`` (reduced)."""
+        return f"×{self.factor}" if self.every == 1 else f"1:{self.every}"
+
+
+def zoom_to(img: RGBAImage, target: int, copies: int = 1) -> Zoom:
+    """The largest integer zoom of ``img`` whose longest side is at most ``target`` pixels.
+
+    Args:
+        img: RGBA image ``(H, W, 4)``.
+        target: Room for it, in screen pixels.
+        copies: How many times the texture is repeated along the panel (a 3×3 tiling: 3).
+
+    Returns:
+        The zoom; textures larger than the room lose pixels, never colors.
+    """
+    side = max(img.shape[:2]) * copies
+    if side <= target:
+        return Zoom(img, target // side, 1)
+    every = -(-side // target)
+    start = min(every // 2, *(n - 1 for n in img.shape[:2]))
+    return Zoom(img[start::every, start::every], 1, every)
 
 
 def upscale(img: RGBAImage, factor: int, *, checker: bool = True) -> RGBAImage:

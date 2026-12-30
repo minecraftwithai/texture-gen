@@ -84,7 +84,7 @@ def test_unknown_sprite_lists_the_known_ones(service: TextureService, image: Pat
 
 @pytest.mark.parametrize(
     ("bad", "message"),
-    [({"name": "../x"}, "snake_case"), ({"colors": 1}, "colors"), ({"pixels": 99}, "pixels")],
+    [({"name": "../x"}, "snake_case"), ({"colors": 1}, "colors"), ({"pixels": 300}, "pixels")],
 )
 def test_bad_arguments(
     service: TextureService, image: Path, bad: dict[str, Any], message: str

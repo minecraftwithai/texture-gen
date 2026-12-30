@@ -16,9 +16,13 @@ ATLAS_SIZES: tuple[tuple[int, int], ...] = (
     (128, 128),
     (256, 128),
     (256, 256),
+    (512, 256),
+    (512, 512),
+    (1024, 512),
+    (1024, 1024),
 )
 """``(width, height)`` tried in order; the first one where every box fits is used."""
-MAX_CUBES = 64
+MAX_CUBES = 256
 
 type _Slot = tuple[int, int]
 """``(part index, cube index)``."""
@@ -85,7 +89,7 @@ def pack_uvs(model: ModelSpec) -> ModelSpec:
     :func:`check_model` to report).
 
     Raises:
-        SpecError: The boxes do not fit in 256×256 (or in the given size).
+        SpecError: The boxes do not fit in 1024×1024 (or in the given size).
     """
     fixed = model.texture_width is not None and model.texture_height is not None
     if model.texture_width is not None and model.texture_height is not None:

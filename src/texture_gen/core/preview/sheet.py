@@ -11,7 +11,7 @@ from texture_gen.core.preview.font import render_text, text_size
 from texture_gen.core.preview.grid import atlas_grid_overlay, pixel_grid_overlay
 from texture_gen.core.preview.slot import inventory_slot
 from texture_gen.core.preview.swatches import palette_swatches, top_color_swatches
-from texture_gen.core.preview.upscale import tile_grid, upscale
+from texture_gen.core.preview.upscale import tile_grid, upscale, zoom_to
 from texture_gen.domain.color import Palette
 from texture_gen.domain.types import Face, RGBAImage
 from texture_gen.errors import GenerationError
@@ -36,6 +36,8 @@ ATLAS_TARGET = 512
 """Longest side of the enlarged atlas in an entity sheet (SPEC-017)."""
 ATLAS_STEP = 8
 """Texture pixels between the grid lines (and coordinate labels) of an entity atlas."""
+ATLAS_REDUCED_STEP = 32
+"""The same for an atlas shown at its real size or reduced, where closer labels would touch."""
 FACES_PER_ROW = 3
 FACE_ORDER = (Face.ALL, Face.TOP, Face.BOTTOM, Face.SIDE, Face.FRONT, Face.BACK)
 
@@ -99,8 +101,15 @@ def compose_sheet(rows: Sequence[Sequence[Panel]]) -> RGBAImage:
     return out
 
 
-def _factor(target: int, pixels: int) -> int:
-    return max(1, target // pixels)
+def _slot(img: RGBAImage, target: int) -> RGBAImage:
+    zoom = zoom_to(img, target)
+    return inventory_slot(zoom.image, zoom.factor)
+
+
+def _pixels(img: RGBAImage) -> tuple[str, RGBAImage]:
+    """The zoom label and the texture with its pixel grid and coordinates."""
+    zoom = zoom_to(img, GRID_TARGET)
+    return zoom.label, pixel_grid_overlay(zoom.image, zoom.factor, zoom.every)
 
 
 def item_panels(img: RGBAImage, palette: Palette | None = None) -> list[list[Panel]]:
@@ -114,12 +123,11 @@ def item_panels(img: RGBAImage, palette: Palette | None = None) -> list[list[Pan
         One row of panels.
     """
     check_rgba(img, "item texture")
-    size = max(img.shape[:2])
-    grid, slot = _factor(GRID_TARGET, size), _factor(SLOT_TARGET, size)
+    label, pixels = _pixels(img)
     return [
         [
-            Panel(f"PIXELS ×{grid}", pixel_grid_overlay(img, grid)),
-            Panel(f"SLOT ×{slot}", inventory_slot(img, slot)),
+            Panel(f"PIXELS {label}", pixels),
+            Panel(f"SLOT {zoom_to(img, SLOT_TARGET).label}", _slot(img, SLOT_TARGET)),
             Panel("PALETTE", palette_swatches(img, palette)),
         ]
     ]
@@ -169,21 +177,19 @@ def block_panels(
     if len(shapes) > 1:
         msg = f"all block faces must have the same size, got {[s[:2] for s in shapes]}"
         raise GenerationError(msg)
-    size = max(shapes[0][:2])
 
-    grid = _factor(GRID_TARGET, size)
-    face_panels = [
-        Panel(f"{face.value.upper()} ×{grid}", pixel_grid_overlay(faces[face], grid))
-        for face in ordered
-    ]
+    face_panels = []
+    for face in ordered:
+        label, pixels = _pixels(faces[face])
+        face_panels.append(Panel(f"{face.value.upper()} {label}", pixels))
     rows = [face_panels[i : i + FACES_PER_ROW] for i in range(0, len(face_panels), FACES_PER_ROW)]
-    tile = tile_grid(_pick(faces, Face.SIDE, Face.ALL), 3, _factor(TILE_TARGET, 3 * size))
-    cube = iso_cube(
-        _pick(faces, Face.TOP, Face.ALL),
-        _pick(faces, Face.SIDE, Face.ALL),
-        faces.get(Face.FRONT),
-        scale=_factor(CUBE_TARGET, 4 * size),
+    tiled = zoom_to(_pick(faces, Face.SIDE, Face.ALL), TILE_TARGET, 3)
+    tile = tile_grid(tiled.image, 3, tiled.factor)
+    top, side = (
+        zoom_to(_pick(faces, face, Face.ALL), CUBE_TARGET, 4) for face in (Face.TOP, Face.SIDE)
     )
+    front = None if Face.FRONT not in faces else zoom_to(faces[Face.FRONT], CUBE_TARGET, 4).image
+    cube = iso_cube(top.image, side.image, front, scale=top.factor)
     every_face = np.concatenate([faces[face] for face in ordered], axis=1)
     rows.append(
         [
@@ -204,8 +210,9 @@ def entity_panels(img: RGBAImage) -> list[list[Panel]]:
     """Panels of an entity (mob) sheet: ``[atlas + 8 px coordinate grid] [most used colors]``.
 
     The atlas is enlarged by the largest integer factor that keeps its longest side within
-    :data:`ATLAS_TARGET` (64 px → ×8, 128 → ×4, 256 → ×2). Grid lines and labels every
-    :data:`ATLAS_STEP` pixels give the coordinates of recolor ``area`` and ``patch_texture``.
+    :data:`ATLAS_TARGET` (64 px → ×8, 128 → ×4, 256 → ×2); a larger one is reduced. Grid lines
+    and labels every :data:`ATLAS_STEP` pixels (more in a large atlas) give the coordinates of
+    recolor ``area`` and ``patch_texture``.
 
     Args:
         img: The entity texture, RGBA ``(H, W, 4)`` (not necessarily square).
@@ -214,10 +221,12 @@ def entity_panels(img: RGBAImage) -> list[list[Panel]]:
         One row of panels.
     """
     check_rgba(img, "entity texture")
-    factor = _factor(ATLAS_TARGET, max(img.shape[:2]))
+    zoom = zoom_to(img, ATLAS_TARGET)
+    step = ATLAS_STEP if zoom.factor > 1 else ATLAS_REDUCED_STEP
+    atlas = atlas_grid_overlay(zoom.image, zoom.factor, step, zoom.every)
     return [
         [
-            Panel(f"ATLAS ×{factor}", atlas_grid_overlay(img, factor, ATLAS_STEP)),
+            Panel(f"ATLAS {zoom.label}", atlas),
             Panel("PALETTE", top_color_swatches(img)),
         ]
     ]
@@ -230,10 +239,7 @@ def entity_sheet(img: RGBAImage) -> RGBAImage:
 
 def _slots(images: Sequence[tuple[str, RGBAImage]], target: int) -> list[Panel]:
     """Each image in a slot, all about ``target`` pixels wide whatever their size."""
-    return [
-        Panel(label, inventory_slot(img, _factor(target, max(img.shape[:2]))))
-        for label, img in images
-    ]
+    return [Panel(label, _slot(img, target)) for label, img in images]
 
 
 def game_row(result: RGBAImage, game: RGBAImage, *, tiled: bool = False) -> list[Panel]:
@@ -273,8 +279,8 @@ def comparison_row(before: RGBAImage, after: RGBAImage) -> list[Panel]:
     if before.shape != after.shape:
         msg = f"cannot compare a {before.shape[:2]} texture with a {after.shape[:2]} one"
         raise GenerationError(msg)
-    factor = _factor(SLOT_TARGET, max(before.shape[:2]))
+    old, new = zoom_to(before, SLOT_TARGET), zoom_to(after, SLOT_TARGET)
     return [
-        Panel(f"VANILLA ×{factor}", upscale(before, factor)),
-        Panel(f"NEW ×{factor}", upscale(after, factor)),
+        Panel(f"VANILLA {old.label}", upscale(old.image, old.factor)),
+        Panel(f"NEW {new.label}", upscale(new.image, new.factor)),
     ]

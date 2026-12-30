@@ -13,7 +13,7 @@ from numpy.typing import NDArray
 
 from texture_gen.core.color.oklab import srgb_to_oklab
 from texture_gen.core.color.quantize import ALPHA_THRESHOLD
-from texture_gen.domain.sprite import MAX_SPRITE_SIDE
+from texture_gen.domain.sprite import MAX_MEASURED_SIDE
 from texture_gen.domain.types import RGBAImage
 
 type Floats = NDArray[np.float64]
@@ -23,6 +23,8 @@ MIN_CELL = 2.0
 """Smallest cell looked for; cells of one pixel are images at their real size."""
 CELL_STEP = 1.03
 """Ratio between the cell sizes tried."""
+USUAL_SIDE = 64
+"""Pixels on the longest side of most drawings: the sizes tried are spaced from here."""
 MIN_CELLS = 5
 """Fewest cells on the longest side of a drawing."""
 SLACK = 0.35
@@ -147,6 +149,15 @@ def _clarity(profiles: tuple[Floats, Floats], cuts: list[Cuts]) -> float:
     return max(0.0, (on_lines / total - chance) / (1 - chance))
 
 
+def _cell_sizes(side: int) -> list[float]:
+    """Cell sizes to try, from few large cells to ``MAX_MEASURED_SIDE`` small ones."""
+    smallest, largest = max(MIN_CELL, side / (MAX_MEASURED_SIDE * 1.1)), side / MIN_CELLS
+    usual = max(MIN_CELL, side / (USUAL_SIDE * 1.1))
+    up = max(1, math.ceil(math.log(max(largest / usual, 1.0)) / math.log(CELL_STEP)))
+    down = math.floor(math.log(usual / smallest) / math.log(CELL_STEP))
+    return [usual * CELL_STEP**i for i in range(-down, up + 1)]
+
+
 def find_grid(img: RGBAImage, pixels: int | None = None) -> PixelGrid:
     """Grid lines of one cropped drawing.
 
@@ -176,9 +187,7 @@ def find_grid(img: RGBAImage, pixels: int | None = None) -> PixelGrid:
             for n in img.shape[:2]
         )
         return PixelGrid(rows, cols, 1.0)
-    smallest, largest = max(MIN_CELL, side / (MAX_SPRITE_SIDE * 1.1)), side / MIN_CELLS
-    count = max(1, math.ceil(math.log(max(largest / smallest, 1.0)) / math.log(CELL_STEP)))
-    tried = [_grid(flat, profiles, smallest * CELL_STEP**i) for i in range(count + 1)]
+    tried = [_grid(flat, profiles, cell) for cell in _cell_sizes(side)]
     return max(tried, key=lambda result: result[1])[0]
 
 

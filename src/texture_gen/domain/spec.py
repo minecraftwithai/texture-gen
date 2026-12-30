@@ -15,6 +15,7 @@ from texture_gen.domain.color import SNAKE_CASE, Color, PaletteSpec
 from texture_gen.domain.compose import ComposeSpec
 from texture_gen.domain.hand import HandPose, HeldParent
 from texture_gen.domain.patch import PixelEdit
+from texture_gen.domain.sizes import MAX_SIZE
 from texture_gen.domain.types import Face, LightDirection, Mode, TextureKind
 from texture_gen.domain.vanilla import ENTITY_PREFIX, VanillaSpec
 
@@ -172,11 +173,14 @@ class TextureSpec(DomainModel):
             "mode='compose' with compose.model to paint a new one)."
         )
     )
-    size: Literal[16, 32, 64] = Field(
+    size: int = Field(
         default=16,
+        ge=1,
+        le=MAX_SIZE,
         description=(
-            "Texture size in pixels (square). 16 is the vanilla size. Ignored for kind='entity', "
-            "which keeps the size of the vanilla texture or model (e.g. 64x32)."
+            "Texture size in pixels (square). Any size works, but prefer the game's own: 16 "
+            "(almost every item and block) or 32 (more detail); 64 is rare. Ignored for "
+            "kind='entity', which keeps the size of the vanilla texture or model (e.g. 64x32)."
         ),
     )
     seed: int = Field(

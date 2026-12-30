@@ -13,7 +13,12 @@ from texture_gen.core.preprocess import AutoRemover
 from texture_gen.core.reference import cluster_colors
 from texture_gen.core.sprite.pixelgrid import exact_scale, find_grid, sample_cells
 from texture_gen.domain.color import Color
-from texture_gen.domain.sprite import EMPTY_CELL, MAX_SPRITE_SIDE, Sprite
+from texture_gen.domain.sprite import (
+    EMPTY_CELL,
+    MAX_MEASURED_SIDE,
+    MAX_SPRITE_SIDE,
+    Sprite,
+)
 from texture_gen.domain.types import RGBAImage
 from texture_gen.errors import ReferenceImageError
 
@@ -26,6 +31,8 @@ MEASURED_COLORS = 20
 MIN_CLARITY = 0.2
 """Clarity of the grid below which the image is not pixel art (photos give less than 0.1, uneven
 and noisy pixel art more than 0.3)."""
+REAL_SIDE = 64
+"""An image up to this size is taken as it is: a drawing at its real size."""
 MIN_BLOCK_SIDE = 16
 """A block whose drawing is coarser than its pixels is not read smaller than this."""
 GAP_SHARE = 0.03
@@ -109,17 +116,25 @@ def _fewer_colors(img: RGBAImage, colors: int) -> RGBAImage:
     return out
 
 
-def _measured(sources: list[RGBAImage], pixels: int | None) -> list[RGBAImage]:
-    """The drawings of an image at their real size.
+def _is_real_size(img: RGBAImage) -> bool:
+    """Whether an image without a grid is a large drawing at its real size: few exact colors."""
+    colors = np.unique(img[img[..., 3] >= ALPHA_THRESHOLD][:, :3], axis=0)
+    return max(img.shape[:2]) <= MAX_SPRITE_SIDE and len(colors) <= len(CHARACTERS)
+
+
+def _measured(sources: list[RGBAImage], pixels: int | None) -> tuple[list[RGBAImage], bool]:
+    """The drawings of an image at their real size, and whether they already were.
 
     A plain piece shows no grid of its own: it takes the cell size of the clearest drawing.
     """
     grids = [find_grid(source, pixels) for source in sources]
     index, best = max(enumerate(grids), key=lambda item: item[1].clarity)
     if pixels is None and best.clarity < MIN_CLARITY:
+        if all(_is_real_size(source) for source in sources):
+            return sources, True
         msg = (
             "this image has no clear pixel grid (a photo, a smooth drawing, or more than "
-            f"{MAX_SPRITE_SIDE} pixels per side): follow it with analyze_reference, or pass "
+            f"{MAX_MEASURED_SIDE} pixels per side): follow it with analyze_reference, or pass "
             "'pixels', the number of pixels on the drawing's longest side"
         )
         raise ReferenceImageError(msg)
@@ -131,7 +146,7 @@ def _measured(sources: list[RGBAImage], pixels: int | None) -> list[RGBAImage]:
             out.append(sample_cells(source, find_grid(source, count)))
         else:
             out.append(sample_cells(source, grid))
-    return out
+    return out, False
 
 
 def _real_size(img: RGBAImage, *, whole: bool) -> tuple[RGBAImage, bool]:
@@ -144,7 +159,7 @@ def _real_size(img: RGBAImage, *, whole: bool) -> tuple[RGBAImage, bool]:
             default=1,
         )
     small = img[::scale, ::scale]
-    return small, max(small.shape[:2]) <= MAX_SPRITE_SIDE or scale > 1
+    return small, max(small.shape[:2]) <= REAL_SIDE or scale > 1
 
 
 def read_drawings(
@@ -163,7 +178,7 @@ def read_drawings(
         The drawings, left to right.
 
     Raises:
-        ReferenceImageError: Nothing visible, no pixel grid, or a drawing over 64 pixels.
+        ReferenceImageError: Nothing visible, no pixel grid, or a drawing over 256 pixels.
     """
     exact = False
     if pixels is None:
@@ -180,11 +195,12 @@ def read_drawings(
     sources = [_crop(img, mask) for mask in masks]
     # an exact enlargement of something that is not pixel art (a photo) is measured again
     exact = exact and all(max(source.shape[:2]) <= MAX_SPRITE_SIDE for source in sources)
+    drawings = sources
+    if not exact:
+        drawings, exact = _measured(sources, pixels)
     limit = colors or (len(CHARACTERS) if exact else MEASURED_COLORS)
     found = []
-    for source, small in zip(
-        sources, sources if exact else _measured(sources, pixels), strict=True
-    ):
+    for source, small in zip(sources, drawings, strict=True):
         if max(small.shape[:2]) > MAX_SPRITE_SIDE:
             msg = (
                 f"the drawing has {small.shape[1]}x{small.shape[0]} pixels, more than "

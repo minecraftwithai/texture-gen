@@ -36,7 +36,7 @@ from texture_gen.core.preview.swatches import (
     top_color_swatches,
     used_colors,
 )
-from texture_gen.core.preview.upscale import tile_grid, upscale
+from texture_gen.core.preview.upscale import Zoom, tile_grid, upscale, zoom_to
 
 __all__ = [
     "CHECKER_DARK",
@@ -48,6 +48,7 @@ __all__ = [
     "SLOT_DARK",
     "SLOT_LIGHT",
     "Panel",
+    "Zoom",
     "atlas_grid_overlay",
     "block_panels",
     "block_sheet",
@@ -68,4 +69,5 @@ __all__ = [
     "top_color_swatches",
     "upscale",
     "used_colors",
+    "zoom_to",
 ]

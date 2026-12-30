@@ -36,6 +36,7 @@ from texture_gen.core.preview import (
     game_row,
     item_panels,
     upscale,
+    zoom_to,
 )
 from texture_gen.core.preview.held import held_row
 from texture_gen.core.preview.model3d import model_scale, model_views, render_model
@@ -439,10 +440,10 @@ def reference_row(reference: RGBAImage, result: RGBAImage) -> list[Panel]:
 
     For an entity painted on a model, ``result`` is its front view.
     """
-    factor = max(1, REFERENCE_PANEL_SIDE // max(result.shape[:2]))
+    zoom = zoom_to(result, REFERENCE_PANEL_SIDE)
     return [
         Panel("REFERENCE", upscale(fit_display(reference, REFERENCE_PANEL_SIDE), 1)),
-        Panel("RESULT", upscale(result, factor)),
+        Panel("RESULT", upscale(zoom.image, zoom.factor)),
     ]
 
 

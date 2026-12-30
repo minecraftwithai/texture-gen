@@ -58,6 +58,8 @@ DEFAULT_WORKDIR = Path("out")
 """Work dir used when none is given: ``./out/<name>/``."""
 MAX_VANILLA_DRAWING = 32
 """Largest vanilla texture also returned as rows of text."""
+MAX_IMPORT_COLORS = 64
+"""Most colors ``import_pixel_art`` can be asked for."""
 DRAWING_GUIDE = Path(__file__).with_name("drawing_guide.md")
 """The art guide served to Claude (package data)."""
 VANILLA_PREVIEWS = "_vanilla"
@@ -152,7 +154,7 @@ class TextureService:
             image: The reference image.
             kind: Item or block.
             name: Texture name, snake_case.
-            size: Texture size: 16, 32 or 64.
+            size: Texture size in pixels (16 and 32 are the game's).
             max_colors: Colors extracted from the image (2-64).
 
         Returns:
@@ -291,7 +293,7 @@ class TextureService:
             kind: Item or entity: the background is removed; block: the whole image is taken.
             colors: Most colors per drawing (2-64); by default all of them, or 20 when the pixels
                 had to be measured.
-            pixels: Pixels on the longest side of each drawing (4-64), when the measure is wrong.
+            pixels: Pixels on the longest side of each drawing (4-256), when the measure is wrong.
 
         Returns:
             The drawings, left to right, and a sheet of the image next to what was read.
@@ -303,9 +305,10 @@ class TextureService:
         if re.fullmatch(SNAKE_CASE, name) is None:
             msg = f"name must be snake_case (e.g. 'ogre_club'), got {name!r}"
             raise SpecError(msg)
-        for label, value, least in (("colors", colors, 2), ("pixels", pixels, 4)):
-            if value is not None and not least <= value <= MAX_SPRITE_SIDE:
-                msg = f"{label} must be between {least} and {MAX_SPRITE_SIDE}, got {value}"
+        limits = (("colors", colors, 2, MAX_IMPORT_COLORS), ("pixels", pixels, 4, MAX_SPRITE_SIDE))
+        for label, value, least, most in limits:
+            if value is not None and not least <= value <= most:
+                msg = f"{label} must be between {least} and {most}, got {value}"
                 raise SpecError(msg)
         found = read_drawings(
             load_image(Path(image)), colors=colors, pixels=pixels, whole=kind is TextureKind.BLOCK

@@ -8,6 +8,7 @@ from texture_gen.core.validation import thresholds as t
 from texture_gen.core.validation.context import ValidationContext
 from texture_gen.core.validation.rules import register_rule
 from texture_gen.domain.report import Issue, Metrics
+from texture_gen.domain.sizes import GAME_SIZES, LARGE_SIZE, MIP_STEP, nearest_game_size
 from texture_gen.domain.types import RGBAImage, Severity, TextureKind
 
 BOTH = frozenset({TextureKind.ITEM, TextureKind.BLOCK})
@@ -117,6 +118,26 @@ def fragmented(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> list
         "FRAGMENTED",
         f"{count} separate opaque pieces (8-connected); an item is usually one",
         "Try downscale.method='edge_aware'",
+    )
+
+
+@register_rule("UNUSUAL_SIZE", BOTH)
+def unusual_size(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> list[Issue]:
+    """A size the game does not use for this kind: allowed, but worth knowing (SPEC-026)."""
+    size = max(img.shape[:2])
+    known = GAME_SIZES[ctx.kind]
+    if size in known:
+        return []
+    blurs = ctx.kind is TextureKind.BLOCK and size % MIP_STEP != 0
+    sizes = ", ".join(f"{side}x{side}" for side in known)
+    message = f"{size}x{size} is not a size Minecraft uses for a {ctx.kind} ({sizes})"
+    if blurs:
+        message += f"; a side that is not a multiple of {MIP_STEP} makes every distant block worse"
+    return _issue(
+        Severity.WARNING if blurs or size > LARGE_SIZE else Severity.INFO,
+        "UNUSUAL_SIZE",
+        message,
+        f"Set size={nearest_game_size(ctx.kind, size)}, unless the user asked for this size",
     )
 
 

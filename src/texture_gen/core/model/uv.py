@@ -89,6 +89,12 @@ def outside_atlas(model: ModelSpec) -> list[str]:
     return bad
 
 
+def _touch(a: Rect, b: Rect) -> bool:
+    """Whether two rectangles share a pixel."""
+    across = a[0] < b[0] + b[2] and b[0] < a[0] + a[2]
+    return across and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
+
+
 def overlapping_faces(model: ModelSpec) -> list[tuple[str, str]]:
     """Pairs of non-overlay cubes whose faces share atlas pixels.
 
@@ -101,13 +107,13 @@ def overlapping_faces(model: ModelSpec) -> list[tuple[str, str]]:
         if not part.overlay
         for index, cube in enumerate(part.cubes)
     ]
-    masks = [part_mask(PartSpec(name="x", cubes=(cube,)), *model.atlas) for _, cube in cubes]
+    rects = [target_rects(cube, PartFace.ALL) for _, cube in cubes]
     pairs = []
     for i, (name_a, cube_a) in enumerate(cubes):
         for j in range(i + 1, len(cubes)):
             name_b, cube_b = cubes[j]
             same = (cube_a.uv, cube_a.size) == (cube_b.uv, cube_b.size)
-            if not same and (masks[i] & masks[j]).any():
+            if not same and any(_touch(a, b) for a in rects[i] for b in rects[j]):
                 pairs.append((name_a, name_b))
     return pairs
 

@@ -25,6 +25,7 @@ from texture_gen.core.preview.model3d import (
     sample_density,
 )
 from texture_gen.core.preview.sheet import Panel
+from texture_gen.core.preview.upscale import zoom_to
 from texture_gen.domain.hand import HandPose, HeldParent, ItemDisplay
 from texture_gen.domain.model import CubeFace, ModelSpec, Vec3
 from texture_gen.domain.types import RGBAImage
@@ -55,6 +56,8 @@ def displays(pose: HeldPose) -> tuple[ItemDisplay, ItemDisplay]:
 
 ITEM_UNITS = 16.0
 """Side of an item in model pixels, whatever its texture size."""
+MAX_HELD_SIDE = 256
+"""Larger item textures are reduced first: the hand is drawn smaller than that anyway."""
 EDGE_LIGHT = 0.7
 """Light of the item's 1 px thick edges; the large faces keep the texture's colors."""
 
@@ -219,6 +222,7 @@ def first_person(img: RGBAImage, pose: HeldPose) -> RGBAImage:
 def held_row(img: RGBAImage, pose: HeldPose) -> list[Panel]:
     """The preview row ``1ST PERSON | 3RD SIDE | 3RD FRONT`` of an item in the hand."""
     check_rgba(img, "item texture")
+    img = zoom_to(img, MAX_HELD_SIDE).image
     views = [
         Panel(label, third_person(img, pose, yaw, pitch))
         for label, yaw, pitch in THIRD_PERSON_VIEWS

@@ -23,8 +23,9 @@ from texture_gen.application import TextureService
 from texture_gen.domain.patch import PixelEdit
 from texture_gen.domain.reference import ReferenceAnalysis
 from texture_gen.domain.report import TextureResult
+from texture_gen.domain.sizes import MAX_SIZE
 from texture_gen.domain.spec import TextureSpec
-from texture_gen.domain.sprite import SpriteImport
+from texture_gen.domain.sprite import MAX_SPRITE_SIDE, SpriteImport
 from texture_gen.domain.types import TextureKind
 from texture_gen.domain.vanilla import VanillaTextureInfo
 from texture_gen.errors import TextureGenError
@@ -127,7 +128,6 @@ lighter on the top left and darkest on the bottom right (never one black outline
 silhouette, pixels in clusters and not in noise, blocks that tile.
 """
 
-type Size = Literal[16, 32, 64]
 MAX_LISTED_TEXTURES = 300
 """Most texture names returned by list_vanilla_textures (the count says how many matched)."""
 
@@ -265,7 +265,10 @@ def build_server(
             Field(description="'item' or 'block' (entities: use mode='vanilla' instead)."),
         ],
         name: Annotated[str, Field(description="Texture name in snake_case, e.g. 'ember_sword'.")],
-        size: Annotated[Size, Field(description="Texture size in pixels.")] = 16,
+        size: Annotated[
+            int,
+            Field(ge=1, le=MAX_SIZE, description="Side in pixels: 16 or 32 in the game."),
+        ] = 16,
         max_colors: Annotated[
             int, Field(ge=2, le=64, description="Colors extracted from the image.")
         ] = 6,
@@ -328,7 +331,7 @@ def build_server(
             int | None,
             Field(
                 ge=4,
-                le=64,
+                le=MAX_SPRITE_SIDE,
                 description="Pixels on a drawing's longest side. Null: measured from the image.",
             ),
         ] = None,
