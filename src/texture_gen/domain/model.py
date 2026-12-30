@@ -128,6 +128,46 @@ class CubeSpec(DomainModel):
         return self.uv
 
 
+class Repeat(DomainModel):
+    """Copies of a part: a chain (tail, neck, tentacle) or a row or ring (SPEC-033)."""
+
+    count: int = Field(ge=2, le=32, description="How many in all, the first one included.")
+    step: Vec3 = Field(
+        default=(0.0, 0.0, 0.0),
+        description=(
+            "From one joint to the next, with everything straight. A chain bends better when the "
+            "boxes are 1 or 2 px longer than the step."
+        ),
+    )
+    rotation: Vec3 = Field(
+        default=(0.0, 0.0, 0.0),
+        description="Turn (x, y, z) of each copy, in degrees, compared with the one before.",
+    )
+    end_scale: float = Field(
+        default=1.0,
+        gt=0.0,
+        le=4.0,
+        description="Size of the last copy (0.3: a tail that gets thin); the others in between.",
+    )
+    linked: bool = Field(
+        default=True,
+        description=(
+            "True: a chain, each copy held by the one before. False: all held by 'parent', in a "
+            "row (step) or a ring (step 0 and rotation [0, 45, 0], 8 copies)."
+        ),
+    )
+    same_texture: bool = Field(
+        default=False, description="Every copy shows the texture of the first (spikes, legs)."
+    )
+
+    @model_validator(mode="after")
+    def _one_size_one_texture(self) -> Self:
+        if self.same_texture and self.end_scale != 1:
+            msg = "copies of different sizes cannot share a texture: 'same_texture' or 'end_scale'"
+            raise ValueError(msg)
+        return self
+
+
 class PartSpec(DomainModel):
     """A named part of the model (head, body, an arm...): boxes that move together."""
 
@@ -141,6 +181,56 @@ class PartSpec(DomainModel):
         default=False,
         description="Outer layer that may have holes (a hat, a jacket): not every pixel painted.",
     )
+    parent: str | None = Field(
+        default=None,
+        pattern=SNAKE_CASE,
+        description=(
+            "Part this one is held by: it follows its turns. A repeated part's name means the end "
+            "of the chain (or, in a row, one of these on every copy); 'tail_3' is that copy."
+        ),
+    )
+    at: Vec3 | None = Field(
+        default=None,
+        description=(
+            "Instead of 'pivot': the joint, measured from the joint of 'parent' (from the tip, "
+            "after a chain). The part's boxes are then measured from its own joint too."
+        ),
+    )
+    repeat: Repeat | None = Field(
+        default=None,
+        description=(
+            "Copies of the part, called 'tail_1', 'tail_2'...; a layer with part 'tail' paints "
+            "them all."
+        ),
+    )
+    mirror_as: str | None = Field(
+        default=None,
+        pattern=SNAKE_CASE,
+        description=(
+            "Name of a mirrored copy on the other side of x = 0, with the same texture: "
+            "'left_wing' for 'right_wing'."
+        ),
+    )
+    texture_from: str | None = Field(
+        default=None,
+        pattern=SNAKE_CASE,
+        description="Show the texture of this other part, whose boxes have the same sizes.",
+    )
+    copy_of: str | None = Field(
+        default=None, pattern=SNAKE_CASE, description="Set by the tool: the part it repeats."
+    )
+
+    @model_validator(mode="after")
+    def _one_joint(self) -> Self:
+        if self.at is None:
+            return self
+        if self.parent is None:
+            msg = f"part {self.name!r}: 'at' is measured from a 'parent': set it, or use 'pivot'"
+            raise ValueError(msg)
+        if any(self.pivot):
+            msg = f"part {self.name!r}: write 'at' or 'pivot', not both"
+            raise ValueError(msg)
+        return self
 
 
 class ModelSource(DomainModel):
@@ -202,9 +292,19 @@ class ModelSpec(DomainModel):
         for part in self.parts:
             if part.name == name:
                 return part
-        valid = ", ".join(part.name for part in self.parts)
+        groups = dict.fromkeys(part.copy_of for part in self.parts if part.copy_of is not None)
+        valid = ", ".join([*groups, *(part.name for part in self.parts)])
         msg = f"model has no part {name!r}: use one of {valid}"
         raise KeyError(msg)
+
+    def group(self, name: str) -> tuple[PartSpec, ...]:
+        """The part called ``name``, or every copy of the repeated part ``name`` (SPEC-033).
+
+        Raises:
+            KeyError: No such part; the message lists the valid ones.
+        """
+        copies = tuple(part for part in self.parts if part.copy_of == name)
+        return copies or (self.part(name),)
 
 
 FaceRect = tuple[int, int, int, int]

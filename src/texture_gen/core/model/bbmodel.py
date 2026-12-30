@@ -1,8 +1,9 @@
 """Export a model and its texture as a Blockbench project (``.bbmodel``, SPEC-021).
 
 The model space is already Blockbench's (SPEC-020), so no axis is converted. Every part becomes a
-group at the root of the outliner, every box a cube with Minecraft's box UV (or its own UV per
-face, when it was imported with one). An imported project is written back over the original.
+group, inside the group of its ``parent`` (SPEC-033), and every box a cube with Minecraft's box UV
+(or its own UV per face, when it was imported with one). An imported project is written back over
+the original.
 """
 
 import base64
@@ -91,27 +92,29 @@ def to_bbmodel(model: ModelSpec, texture_png: bytes, name: str) -> dict[str, Any
     """
     height, width = model.atlas
     elements: list[dict[str, Any]] = []
-    outliner: list[dict[str, Any]] = []
+    groups: dict[str, dict[str, Any]] = {}
     for part in model.parts:
         pivot = list(part.pivot)
-        children = []
+        children: list[Any] = []
         for index, cube in enumerate(part.cubes):
             key = _uuid(name, part.name, index)
             label = part.name if len(part.cubes) == 1 else f"{part.name}_{index}"
             elements.append(_cube(label, cube, pivot, key))
             children.append(key)
-        outliner.append(
-            {
-                "name": part.name,
-                "uuid": _uuid(name, part.name),
-                "origin": pivot,
-                "rotation": list(part.rotation),
-                "export": True,
-                "isOpen": True,
-                "visibility": True,
-                "children": children,
-            }
-        )
+        groups[part.name] = {
+            "name": part.name,
+            "uuid": _uuid(name, part.name),
+            "origin": pivot,
+            "rotation": list(part.rotation),
+            "export": True,
+            "isOpen": True,
+            "visibility": True,
+            "children": children,
+        }
+    outliner: list[dict[str, Any]] = []
+    for part in model.parts:
+        home = outliner if part.parent is None else groups[part.parent]["children"]
+        home.append(groups[part.name])
     source = _data_url(texture_png)
     return {
         "meta": {"format_version": FORMAT_VERSION, "model_format": MODEL_FORMAT, "box_uv": True},

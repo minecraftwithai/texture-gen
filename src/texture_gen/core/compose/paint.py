@@ -26,7 +26,7 @@ from texture_gen.domain.compose import (
     drawing_text,
     ref_index,
 )
-from texture_gen.domain.model import CubeSpec, ModelSpec, PartFace
+from texture_gen.domain.model import CubeSpec, ModelSpec, PartFace, PartSpec
 from texture_gen.domain.sprite import EMPTY_CELL
 from texture_gen.domain.types import RGBAImage
 from texture_gen.errors import SpecError
@@ -176,25 +176,12 @@ def layer_mask(
     return mirrored(rasterize(layer.shape, height, width, reference), layer.mirror)
 
 
-def _layer_cubes(layer: LayerSpec, model: ModelSpec) -> tuple[CubeSpec, ...]:
-    """The boxes a part layer paints.
-
-    Raises:
-        SpecError: Unknown part or cube index (the message lists the valid ones).
-    """
-    try:
-        part = model.part(layer.part or "")
-    except KeyError as exc:
-        raise SpecError(str(exc.args[0])) from None
+def _layer_cubes(layer: LayerSpec, model: ModelSpec | None) -> tuple[CubeSpec, ...]:
+    """The boxes a part layer paints (see :func:`_layer_parts` for the errors)."""
+    parts = _layer_parts(layer, model)
     if layer.cube is None:
-        return part.cubes
-    if layer.cube >= len(part.cubes):
-        msg = (
-            f"part {part.name!r} has {len(part.cubes)} cube(s): use cube 0.."
-            f"{len(part.cubes) - 1} or leave 'cube' out"
-        )
-        raise SpecError(msg)
-    return (part.cubes[layer.cube],)
+        return tuple(cube for part in parts for cube in part.cubes)
+    return tuple(part.cubes[layer.cube] for part in parts)
 
 
 def _placed(local: Mask, rect: Rect, height: int, width: int) -> Mask:
@@ -236,10 +223,30 @@ def _target_faces(layer: LayerSpec, model: ModelSpec | None) -> list[Rect]:
     Raises:
         SpecError: No model, or an unknown part or cube.
     """
+    return [rect for cube in _layer_cubes(layer, model) for rect in target_rects(cube, layer.face)]
+
+
+def _layer_parts(layer: LayerSpec, model: ModelSpec | None) -> tuple[PartSpec, ...]:
+    """The part a layer names, or every copy of a repeated one.
+
+    Raises:
+        SpecError: No model, or an unknown part or cube index (the message lists the valid ones).
+    """
     if model is None:
         msg = f"layer paints part {layer.part!r}, but the texture has no model"
         raise SpecError(msg)
-    return [rect for cube in _layer_cubes(layer, model) for rect in target_rects(cube, layer.face)]
+    try:
+        parts = model.group(layer.part or "")
+    except KeyError as exc:
+        raise SpecError(str(exc.args[0])) from None
+    part = parts[0]
+    if layer.cube is not None and layer.cube >= len(part.cubes):
+        msg = (
+            f"part {part.name!r} has {len(part.cubes)} cube(s): use cube 0.."
+            f"{len(part.cubes) - 1} or leave 'cube' out"
+        )
+        raise SpecError(msg)
+    return parts
 
 
 def _check_grid_fits(grid: Grid, width: int, height: int, where: str) -> None:

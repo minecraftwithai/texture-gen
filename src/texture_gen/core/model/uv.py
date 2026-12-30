@@ -180,6 +180,13 @@ def overlapping_faces(model: ModelSpec) -> list[tuple[str, str]]:
         for index, cube in enumerate(part.cubes)
     ]
     rects = [target_rects(cube, PartFace.ALL) for _, cube in cubes]
+    covered = np.zeros(model.atlas, dtype=np.int32)
+    seen = {(cube.uv, cube.size): own for (_, cube), own in zip(cubes, rects, strict=True)}
+    for own in seen.values():
+        for u, v, w, h in own:
+            covered[max(v, 0) : max(v + h, 0), max(u, 0) : max(u + w, 0)] += 1
+    if model.parts and all(cube.faces is None for _, cube in cubes) and covered.max() < 2:  # noqa: PLR2004
+        return []
     pairs = []
     for i, (name_a, cube_a) in enumerate(cubes):
         for j in range(i + 1, len(cubes)):

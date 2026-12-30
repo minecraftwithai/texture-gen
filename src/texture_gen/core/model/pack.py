@@ -4,6 +4,7 @@ from collections.abc import Hashable, Iterator, Mapping
 
 import numpy as np
 
+from texture_gen.core.model.link import expand_parts, texture_owners
 from texture_gen.core.model.uv import face_rects, outside_atlas, overlapping_faces
 from texture_gen.core.model.vanilla import get_model
 from texture_gen.domain.model import CubeSpec, ModelSpec, PartSpec
@@ -26,7 +27,7 @@ SMALL_ATLAS_SIZES = ((16, 16), (32, 16), (32, 32), *ATLAS_SIZES)
 """The same for items and single parts, which have few boxes."""
 MAX_CUBES = 256
 MAX_IMPORTED_CUBES = 1024
-"""The same for a ready-made model: nobody has to describe its boxes."""
+"""The same for a ready-made model, or with the copies: nobody has to describe those boxes."""
 
 type _Slot = tuple[int, int]
 """``(part index, cube index)``."""
@@ -96,6 +97,14 @@ def _placed(cube: CubeSpec, uv: tuple[int, int] | None) -> CubeSpec:
     return cube if uv is None else cube.model_copy(update={"uv": uv})
 
 
+def _dressed(part: PartSpec, parts: tuple[PartSpec, ...], owner: int | None) -> PartSpec:
+    """``part`` with the places on the atlas of the part whose texture it shows, if any."""
+    if owner is None:
+        return part
+    pairs = zip(part.cubes, parts[owner].cubes, strict=True)
+    return part.model_copy(update={"cubes": tuple(_placed(cube, own.uv) for cube, own in pairs)})
+
+
 def pack_uvs(model: ModelSpec, atlas_sizes: tuple[tuple[int, int], ...] = ATLAS_SIZES) -> ModelSpec:
     """Give every box a ``uv`` and the model an atlas size.
 
@@ -107,6 +116,7 @@ def pack_uvs(model: ModelSpec, atlas_sizes: tuple[tuple[int, int], ...] = ATLAS_
     Raises:
         SpecError: The boxes do not fit in 1024×1024 (or in the given size).
     """
+    owners = texture_owners(model)
     fixed = model.texture_width is not None and model.texture_height is not None
     if model.texture_width is not None and model.texture_height is not None:
         sizes: tuple[tuple[int, int], ...] = ((model.texture_width, model.texture_height),)
@@ -120,7 +130,11 @@ def pack_uvs(model: ModelSpec, atlas_sizes: tuple[tuple[int, int], ...] = ATLAS_
             for u, v, fw, fh in [(*cube.uv, *footprint(cube))]
         ):
             continue
-        loose = {slot: footprint(cube) for slot, cube in _cubes(model) if _is_loose(cube)}
+        loose = {
+            slot: footprint(cube)
+            for slot, cube in _cubes(model)
+            if _is_loose(cube) and slot[0] not in owners
+        }
         placed = shelves(loose, _fixed_mask(model, width, height))
         if placed is None:
             continue
@@ -128,12 +142,14 @@ def pack_uvs(model: ModelSpec, atlas_sizes: tuple[tuple[int, int], ...] = ATLAS_
             part.model_copy(
                 update={
                     "cubes": tuple(
-                        _placed(cube, placed.get((p, c))) for c, cube in enumerate(part.cubes)
+                        _placed(cube, placed.get((owners.get(p, p), c)))
+                        for c, cube in enumerate(part.cubes)
                     )
                 }
             )
             for p, part in enumerate(model.parts)
         )
+        parts = tuple(_dressed(part, parts, owners.get(p)) for p, part in enumerate(parts))
         return model.model_copy(
             update={"texture_width": width, "texture_height": height, "parts": parts}
         )
@@ -157,9 +173,14 @@ def check_model(model: ModelSpec) -> None:
         SpecError: Too many boxes, a box with two zero sides, a face outside the atlas, or two
             boxes whose faces share pixels (outside overlay parts). The message names them.
     """
-    count = sum(len(part.cubes) for part in model.parts)
-    most = MAX_IMPORTED_CUBES if model.shared_uv else MAX_CUBES
-    if count > most:
+    written = [part for part in model.parts if part.copy_of is None and part.texture_from is None]
+    for parts, most in (
+        (model.parts, MAX_IMPORTED_CUBES),
+        (written, MAX_IMPORTED_CUBES if model.shared_uv else MAX_CUBES),
+    ):
+        count = sum(len(part.cubes) for part in parts)
+        if count <= most:
+            continue
         msg = f"the model has {count} boxes, more than {most}: merge some of them"
         raise SpecError(msg)
     problems = [problem for part in model.parts for problem in _degenerate(part)]
@@ -192,6 +213,6 @@ def resolve_model(model: str | ModelSpec, *, small: bool = False) -> ModelSpec:
     """
     if isinstance(model, str):
         return get_model(model).model
-    placed = pack_uvs(model, SMALL_ATLAS_SIZES if small else ATLAS_SIZES)
+    placed = pack_uvs(expand_parts(model), SMALL_ATLAS_SIZES if small else ATLAS_SIZES)
     check_model(placed)
     return placed

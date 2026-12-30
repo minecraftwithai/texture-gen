@@ -14,6 +14,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from texture_gen.core.model.geometry import euler_matrix
+from texture_gen.core.model.link import posed
 from texture_gen.core.model.uv import face_rects, face_uv
 from texture_gen.core.preview.sheet import Panel
 from texture_gen.domain.model import CubeFace, CubeSpec, FaceUV, ModelSpec, PartSpec
@@ -179,7 +180,7 @@ def model_samples(
     light: Mapping[CubeFace, float] = FACE_LIGHT,
 ) -> tuple[Points, NDArray[np.uint8]]:
     """Points and lit colors of every visible texel sample of ``model``."""
-    samples = [_part_samples(atlas, part, density, light) for part in model.parts]
+    samples = [_part_samples(atlas, part, density, light) for part in posed(model).parts]
     return np.concatenate([p for p, _ in samples]), np.concatenate([c for _, c in samples])
 
 

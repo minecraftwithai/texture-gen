@@ -16,7 +16,7 @@ from functools import cache
 import numpy as np
 from numpy.typing import NDArray
 
-from texture_gen.core.model import HeldShape, display_matrix, resolve_model
+from texture_gen.core.model import HeldShape, display_matrix, posed, resolve_model
 from texture_gen.core.model.geometry import cube_corners
 from texture_gen.core.model.uv import face_rects
 from texture_gen.core.preview.canvas import check_rgba
@@ -189,7 +189,7 @@ def _solid(atlas: RGBAImage, model: ModelSpec, shape: HeldShape) -> _Held:
         points, colors = model_samples(atlas, model, math.ceil(density * shape.zoom), light)
         return shape.place(points), colors
 
-    boxes = [cube_corners(cube) for part in model.parts for cube in part.cubes]
+    boxes = [cube_corners(cube) for part in posed(model).parts for cube in part.cubes]
     return _Held(
         samples,
         shape.place(np.concatenate(boxes)),

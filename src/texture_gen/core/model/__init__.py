@@ -5,6 +5,7 @@ from texture_gen.core.model.crop import crop_parts
 from texture_gen.core.model.geometry import euler_matrix, matrix_euler, part_corners
 from texture_gen.core.model.importer import ImportedModel, parse_bbmodel
 from texture_gen.core.model.item_json import HeldShape, display_matrix, hold_model, item_model
+from texture_gen.core.model.link import expand_parts, posed
 from texture_gen.core.model.pack import (
     ATLAS_SIZES,
     MAX_CUBES,
@@ -46,6 +47,7 @@ __all__ = [
     "describe_model",
     "display_matrix",
     "euler_matrix",
+    "expand_parts",
     "face_rects",
     "face_uv",
     "footprint",
@@ -61,6 +63,7 @@ __all__ = [
     "parse_bbmodel",
     "part_corners",
     "part_mask",
+    "posed",
     "resolve_model",
     "sides_rect",
     "solid_mask",
