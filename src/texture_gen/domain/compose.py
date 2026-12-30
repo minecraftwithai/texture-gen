@@ -1,4 +1,7 @@
-"""``ComposeSpec``: a texture described as layers of shapes filled with materials (SPEC-018).
+"""``ComposeSpec``: a texture drawn as layers of grids and shapes (SPEC-018, SPEC-022).
+
+A ``grid`` is free drawing: rows of text where each character is one pixel, with the colors in
+``legend``. The other shapes are filled with a material.
 
 Coordinates are texture pixels: ``(0, 0)`` is the top-left corner of the canvas, x grows to the
 right and y down. Area shapes (``rect``, ``ellipse``, ``polygon``) cover the pixels whose center
@@ -6,10 +9,19 @@ falls inside them; ``line`` and ``pixels`` take pixel indices (``[3, 5]`` is the
 row 5).
 """
 
+import re
+from collections import Counter
 from pathlib import Path
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
-from pydantic import Field, NonNegativeInt, PositiveFloat, PositiveInt, model_validator
+from pydantic import (
+    Field,
+    NonNegativeInt,
+    PositiveFloat,
+    PositiveInt,
+    field_validator,
+    model_validator,
+)
 
 from texture_gen.domain.base import DomainModel
 from texture_gen.domain.color import SNAKE_CASE, Color
@@ -19,6 +31,12 @@ PATTERN_PATTERN = r"^(flat|noise|vanilla:(block|item)/[a-z0-9_]+(/[a-z0-9_]+)*)$
 VANILLA_PATTERN_PREFIX = "vanilla:"
 REF_PREFIX = "ref:"
 REF_PATTERN = r"^ref:[0-9]+$"
+EMPTY_CELL = "."
+"""Grid character that paints nothing."""
+LEGEND_KEY_PATTERN = r"^[!-\-/-~]$"
+"""One visible ASCII character other than ``.``."""
+_OPAQUE = 255
+_HEX_LIKE = re.compile(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})")
 
 # Plain aliases (not ``type``): they stay inline in the JSON Schema, without undocumented $defs.
 Point = tuple[float, float]
@@ -43,7 +61,12 @@ class MaterialSpec(DomainModel):
             "of the reference image (see analyze_reference)."
         )
     )
-    shades: int = Field(default=4, ge=2, le=8, description="Shades of the ramp, dark to light.")
+    shades: int = Field(
+        default=4,
+        ge=1,
+        le=8,
+        description="Shades of the ramp, dark to light. 1: only 'color', exactly as written.",
+    )
     hue_shift: float = Field(
         default=0.08,
         ge=0.0,
@@ -164,22 +187,74 @@ class Region(DomainModel):
         return self.x, self.y, self.width, self.height
 
 
+class Grid(DomainModel):
+    """Free drawing: rows of text, one character per pixel, colored by ``compose.legend``.
+
+    ``.`` paints nothing, so the layers below show through.
+    """
+
+    type: Literal["grid"] = Field(default="grid", description="Shape kind.")
+    rows: tuple[str, ...] = Field(
+        min_length=1,
+        description=(
+            "The drawing, top to bottom, e.g. ['.kk.', 'krrk', '.kk.']. Every row has the same "
+            "number of characters; each one is a key of 'legend', or '.' for no paint."
+        ),
+    )
+    x: int = Field(default=0, description="Left edge of the drawing, in pixels.")
+    y: int = Field(default=0, description="Top edge of the drawing, in pixels.")
+
+    @field_validator("rows")
+    @classmethod
+    def _same_width(cls, rows: tuple[str, ...]) -> tuple[str, ...]:
+        """Miscounted rows are errors: padding them in silence would hide the mistake."""
+        expected = Counter(len(row) for row in rows).most_common(1)[0][0]
+        if expected == 0:
+            msg = "the rows are empty: write one character per pixel, e.g. ['.kk.', 'krrk']"
+            raise ValueError(msg)
+        wrong = [
+            f"rows[{index}] has {len(row)} characters"
+            for index, row in enumerate(rows)
+            if len(row) != expected
+        ]
+        if wrong:
+            msg = f"every row needs the same width: {', '.join(wrong)}, expected {expected}"
+            raise ValueError(msg)
+        return rows
+
+    @property
+    def width(self) -> int:
+        """Columns of the drawing."""
+        return len(self.rows[0])
+
+    @property
+    def height(self) -> int:
+        """Rows of the drawing."""
+        return len(self.rows)
+
+
 Shape = Annotated[
-    Fill | Rect | Ellipse | Polygon | Line | Pixels | Region, Field(discriminator="type")
+    Fill | Rect | Ellipse | Polygon | Line | Pixels | Region | Grid, Field(discriminator="type")
 ]
 
 
 class LayerSpec(DomainModel):
-    """One layer: a shape painted with a material (or erased), on top of the layers before it."""
+    """One layer: a grid, or a shape painted with a material (or erased), over the ones before."""
 
     shape: Shape = Field(
         default_factory=Fill,
-        description="Where to paint: fill, rect, ellipse, polygon, line or pixels (by 'type').",
+        description=(
+            "What to paint, by 'type': 'grid' (free drawing, one character per pixel) or a shape "
+            "filled with 'material': fill, rect, ellipse, polygon, line, pixels or region."
+        ),
     )
     material: str | None = Field(
         default=None,
         pattern=SNAKE_CASE,
-        description="Name of a material in 'materials'. Required unless 'erase' is true.",
+        description=(
+            "Name of a material in 'materials'. Required, except with 'erase' or a 'grid' shape "
+            "(its colors come from 'legend')."
+        ),
     )
     shading: Literal["flat", "bevel", "dome"] = Field(
         default="flat",
@@ -220,6 +295,21 @@ class LayerSpec(DomainModel):
         return self
 
     @model_validator(mode="after")
+    def _grid_brings_its_colors(self) -> Self:
+        if not isinstance(self.shape, Grid):
+            return self
+        if self.material is not None:
+            msg = (
+                "a 'grid' layer takes its colors from 'legend': remove 'material' (a legend "
+                "character can name a material)"
+            )
+            raise ValueError(msg)
+        if self.shading != "flat":
+            msg = "'shading' does not apply to a 'grid' layer: draw the light and shadow in it"
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
     def _face_needs_part(self) -> Self:
         if self.part is None and (self.face is not PartFace.ALL or self.cube is not None):
             msg = "'face' and 'cube' choose where on a part to paint: set 'part' too"
@@ -229,6 +319,8 @@ class LayerSpec(DomainModel):
 
 MaterialName = Annotated[str, Field(pattern=SNAKE_CASE)]
 ModelName = Annotated[str, Field(pattern=SNAKE_CASE)]
+LegendKey = Annotated[str, Field(pattern=LEGEND_KEY_PATTERN)]
+LegendValue = Color | RefColor | MaterialName
 
 
 class ReferenceGuide(DomainModel):
@@ -253,12 +345,25 @@ class ReferenceGuide(DomainModel):
 class ComposeSpec(DomainModel):
     """A texture made of layers (mode='compose'): the way to create new things.
 
-    Materials give the look (vanilla drawing + a color ramp); layers say where each one goes.
-    Layers are painted in order, so later ones cover earlier ones.
+    Draw freely with 'grid' layers and a legend of exact colors; use materials (vanilla drawing
+    + a color ramp) and shapes for backgrounds and large areas. Layers are painted in order, so
+    later ones cover earlier ones.
     """
 
+    legend: dict[LegendKey, LegendValue] = Field(
+        default_factory=dict,
+        description=(
+            "What each character of the 'grid' layers paints: an exact color '#RRGGBB', 'ref:N' "
+            "(color group N of the reference image) or the name of a material, e.g. "
+            "{'k': '#4a0f1c', 'r': '#b3283a', 's': 'stone'}. '.' is always empty."
+        ),
+    )
     materials: dict[MaterialName, MaterialSpec] = Field(
-        min_length=1, description="Named materials, e.g. {'stone': {...}, 'ruby': {...}}."
+        default_factory=dict,
+        description=(
+            "Named materials, e.g. {'stone': {...}, 'ruby': {...}}. Optional when 'legend' has "
+            "the colors."
+        ),
     )
     layers: tuple[LayerSpec, ...] = Field(
         min_length=1, description="Layers, painted in order (later ones on top)."
@@ -288,10 +393,85 @@ class ComposeSpec(DomainModel):
         ),
     )
 
+    @field_validator("legend", mode="before")
+    @classmethod
+    def _legend_values(cls, value: Any) -> Any:
+        """One clear error per bad value, instead of one per member of the union."""
+        if not isinstance(value, dict):
+            return value
+        for key, paint in value.items():
+            if isinstance(paint, Color):
+                continue
+            text = paint if isinstance(paint, str) else ""
+            if not (
+                _HEX_LIKE.fullmatch(text)
+                or re.fullmatch(REF_PATTERN, text)
+                or re.fullmatch(SNAKE_CASE, text)
+            ):
+                msg = (
+                    f"legend {key!r}: {paint!r} is not valid, use a color '#RRGGBB', 'ref:N' or "
+                    "the name of a material"
+                )
+                raise ValueError(msg)
+        return value
+
+    @field_validator("legend")
+    @classmethod
+    def _opaque_legend(cls, value: dict[str, LegendValue]) -> dict[str, LegendValue]:
+        for key, paint in value.items():
+            if isinstance(paint, Color) and paint.rgba[3] != _OPAQUE:
+                msg = (
+                    f"legend {key!r}: colors must be opaque, got {paint.to_hex()!r}; use "
+                    "'#RRGGBB', and '.' for transparent pixels"
+                )
+                raise ValueError(msg)
+        return value
+
+    @model_validator(mode="after")
+    def _something_to_paint_with(self) -> Self:
+        if not self.materials and not self.legend:
+            msg = "set 'legend' (the colors of 'grid' layers) or 'materials' (for shapes), or both"
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _legend_uses_known_materials(self) -> Self:
+        for key, paint in self.legend.items():
+            if isinstance(paint, Color) or ref_index(paint) is not None:
+                continue
+            if paint not in self.materials:
+                known = ", ".join(f"'{name}'" for name in self.materials) or "none is defined"
+                msg = f"legend {key!r} names material {paint!r}, which does not exist: {known}"
+                raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _grids_use_the_legend(self) -> Self:
+        known = ", ".join(f"'{key}'" for key in self.legend) or "it is empty"
+        for index, layer in enumerate(self.layers):
+            if not isinstance(layer.shape, Grid) or layer.erase:
+                continue
+            for y, row in enumerate(layer.shape.rows):
+                for x, char in enumerate(row):
+                    if char != EMPTY_CELL and char not in self.legend:
+                        msg = (
+                            f"layers[{index}] uses {char!r} at row {y}, column {x}, which is not "
+                            f"in 'legend' ({known}); use '.' for no paint"
+                        )
+                        raise ValueError(msg)
+        return self
+
     @model_validator(mode="after")
     def _references_need_an_image(self) -> Self:
         if self.reference is not None:
             return self
+        for key, paint in self.legend.items():
+            if ref_index(paint) is not None:
+                msg = (
+                    f"legend {key!r} uses {paint!r}, which needs 'reference' (the image whose "
+                    "color groups 'ref:N' refers to)"
+                )
+                raise ValueError(msg)
         for name, material in self.materials.items():
             if ref_index(material.color) is not None:
                 msg = (
@@ -319,6 +499,8 @@ class ComposeSpec(DomainModel):
     def _layers_use_known_materials(self) -> Self:
         known = ", ".join(f"'{name}'" for name in self.materials)
         for index, layer in enumerate(self.layers):
+            if isinstance(layer.shape, Grid):
+                continue
             if layer.material is None and not layer.erase:
                 msg = f"layers[{index}] needs 'material' (one of {known}) or erase: true"
                 raise ValueError(msg)

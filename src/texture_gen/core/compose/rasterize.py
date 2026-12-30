@@ -6,11 +6,24 @@ import numpy as np
 from numpy.typing import NDArray
 
 from texture_gen.core.reference import Clusters, fit_labels
-from texture_gen.domain.compose import Ellipse, Fill, Line, Pixels, Polygon, Rect, Region, Shape
+from texture_gen.domain.compose import (
+    EMPTY_CELL,
+    Ellipse,
+    Fill,
+    Grid,
+    Line,
+    Pixels,
+    Polygon,
+    Rect,
+    Region,
+    Shape,
+)
 from texture_gen.errors import SpecError
 
 type Mask = NDArray[np.bool_]
 type Floats = NDArray[np.float64]
+type Cells = NDArray[np.str_]
+"""One character per pixel (``'.'``: nothing)."""
 
 _EPS = 1e-9
 
@@ -79,6 +92,33 @@ def _region(shape: Region, height: int, width: int, reference: Clusters | None) 
     return mask
 
 
+def grid_cells(grid: Grid, height: int, width: int, mirror: str = "none") -> Cells:
+    """The characters of ``grid`` at their place on a ``height × width`` canvas (clipped to it).
+
+    Args:
+        grid: The drawing.
+        height: Canvas height.
+        width: Canvas width.
+        mirror: Also place the mirror image: ``'x'`` left-right, ``'y'`` top-bottom. Where both
+            meet, the original wins.
+
+    Returns:
+        ``(height, width)`` characters, ``'.'`` where there is no paint.
+    """
+    cells = np.full((height, width), EMPTY_CELL, dtype="<U1")
+    drawing = np.array([list(row) for row in grid.rows], dtype="<U1")
+    top, left = max(grid.y, 0), max(grid.x, 0)
+    bottom, right = min(grid.y + grid.height, height), min(grid.x + grid.width, width)
+    if bottom > top and right > left:
+        cells[top:bottom, left:right] = drawing[
+            top - grid.y : bottom - grid.y, left - grid.x : right - grid.x
+        ]
+    if mirror == "none":
+        return cells
+    flipped = cells[:, ::-1] if mirror == "x" else cells[::-1, :]
+    return np.where(cells == EMPTY_CELL, flipped, cells)
+
+
 def rasterize(shape: Shape, height: int, width: int, reference: Clusters | None = None) -> Mask:
     """The pixels of a ``height × width`` canvas covered by ``shape``.
 
@@ -100,6 +140,8 @@ def rasterize(shape: Shape, height: int, width: int, reference: Clusters | None 
     """
     if isinstance(shape, Region):
         return _region(shape, height, width, reference)
+    if isinstance(shape, Grid):
+        return np.asarray(grid_cells(shape, height, width) != EMPTY_CELL)
     return _geometry(shape, height, width)
 
 
@@ -123,6 +165,6 @@ def _geometry(shape: Shape, height: int, width: int) -> Mask:
                 if 0 <= x < width and 0 <= y < height:
                     mask[y, x] = True
             return mask
-        case Region():
-            msg = "a 'region' shape is drawn from the reference, not from geometry"
+        case Region() | Grid():
+            msg = f"a {shape.type!r} shape is not drawn from geometry"
             raise SpecError(msg)

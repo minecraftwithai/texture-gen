@@ -1,0 +1,86 @@
+"""SPEC-022: grid textures through the whole pipeline (items, blocks and mobs)."""
+
+from typing import Any
+
+import numpy as np
+import pytest
+
+from helpers.custom_model import crab
+from helpers.entity import single_part
+from helpers.grid import GEM_LEGEND
+from texture_gen.core.model import face_rects, get_model, resolve_model
+from texture_gen.domain.model import CubeFace
+from texture_gen.domain.spec import TextureSpec
+from texture_gen.domain.types import Face
+from texture_gen.errors import GenerationError
+from texture_gen.infra.image_io import load_image
+from texture_gen.pipeline import PipelineContext, build_pipeline, resolve_spec, start_context
+
+FACE_ROWS = [
+    "........",
+    "........",
+    ".kk..kk.",
+    ".kw..wk.",
+    "...kk...",
+    "..kkkk..",
+    "..kkkk..",
+    "..k..k..",
+]
+
+
+def run(data: dict[str, Any]) -> PipelineContext:
+    spec = resolve_spec(TextureSpec.model_validate(data))
+    return build_pipeline(spec, load_image=load_image).run(start_context(spec))
+
+
+def _on_part(data: dict[str, Any], part: str, face: str, rows: list[str]) -> dict[str, Any]:
+    data["compose"]["legend"] = GEM_LEGEND
+    data["compose"]["layers"] = [
+        {"part": part, "face": face, "shape": {"type": "grid", "rows": rows}}
+    ]
+    return data
+
+
+def test_grid_on_a_face_of_a_vanilla_model() -> None:
+    """CA7."""
+    ctx = run(_on_part(single_part("head"), "head", "front", FACE_ROWS))
+    painted = ctx.faces[Face.ALL][..., 3] > 0
+    u, v, w, h = face_rects(get_model("creeper").model.part("head").cubes[0])[CubeFace.FRONT]
+    expected = np.array([[char != "." for char in row] for row in FACE_ROWS])
+    assert np.array_equal(painted[v : v + h, u : u + w], expected)
+    assert painted.sum() == expected.sum()
+
+
+def test_grid_on_a_face_of_a_new_model() -> None:
+    """CA7."""
+    ctx = run(_on_part(crab(), "right_claw", "front", ["kkkk", "klwk", "kkkk"]))
+    img = ctx.faces[Face.ALL]
+    assert ctx.spec.compose is not None
+    assert ctx.spec.compose.model is not None
+    cube = resolve_model(ctx.spec.compose.model).part("right_claw").cubes[0]
+    u, v, _, _ = face_rects(cube)[CubeFace.FRONT]
+    assert tuple(img[v + 1, u + 2]) == (0xFF, 0xC4, 0xC4, 255)
+    assert (img[..., 3] > 0).sum() == 12
+
+
+def test_grid_larger_than_the_face_is_an_error() -> None:
+    """CA2."""
+    with pytest.raises(GenerationError, match=r"9x1.*face 'front' of part 'head' \(8x8\)"):
+        run(_on_part(single_part("head"), "head", "front", ["k" * 9]))
+
+
+def test_on_all_faces_the_grid_is_clipped_to_each() -> None:
+    ctx = run(_on_part(single_part("body"), "body", "all", ["k" * 8] * 12))
+    painted = ctx.faces[Face.ALL][..., 3] > 0
+    assert painted.sum() == 2 * (8 * 12 + 4 * 12 + 8 * 4)
+
+
+def test_an_exact_emissive_color_glows_as_written() -> None:
+    """CA4."""
+    data = _on_part(single_part("head"), "head", "front", ["........", ".g....g."])
+    data["compose"]["materials"] = {"glow": {"color": "#f4fff8", "shades": 1, "emissive": True}}
+    data["compose"]["legend"] = {"g": "glow"}
+    ctx = run(data)
+    assert ctx.emissive is not None
+    lit = ctx.emissive[ctx.emissive[..., 3] > 0]
+    assert lit.tolist() == [[0xF4, 0xFF, 0xF8, 255]] * 2
