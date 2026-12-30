@@ -28,7 +28,7 @@ from texture_gen.core.compose import (
     vanilla_patterns,
 )
 from texture_gen.core.downscale import get_downscaler
-from texture_gen.core.model import resolve_model
+from texture_gen.core.model import hold_model, resolve_model
 from texture_gen.core.patch import apply_patch
 from texture_gen.core.postprocess import (
     OutlineMode,
@@ -53,7 +53,7 @@ from texture_gen.core.preview import (
     upscale,
     zoom_to,
 )
-from texture_gen.core.preview.held import held_row
+from texture_gen.core.preview.held import held_model_row, held_row
 from texture_gen.core.preview.model3d import model_scale, model_views, render_model
 from texture_gen.core.reference import cluster_colors, fit_display
 from texture_gen.core.validation import ValidationContext, validate
@@ -61,6 +61,7 @@ from texture_gen.core.vanilla import recolor
 from texture_gen.domain.animation import Animation, Frame, Pulse, Strip, frame_compose
 from texture_gen.domain.color import Palette
 from texture_gen.domain.compose import ComposeSpec
+from texture_gen.domain.hand import HeldModel
 from texture_gen.domain.model import ModelSpec
 from texture_gen.domain.report import Issue, Report
 from texture_gen.domain.spec import PostSpec, ReferenceSpec, TextureSpec
@@ -104,8 +105,8 @@ def _reference(spec: TextureSpec) -> ReferenceSpec:
     raise SpecError(msg)
 
 
-def entity_model(spec: TextureSpec) -> ModelSpec | None:
-    """The model an entity compose spec paints on (SPEC-020/021), else ``None``.
+def painted_model(spec: TextureSpec) -> ModelSpec | None:
+    """The model a compose spec paints on: a mob or a 3D item (SPEC-020, 031), else ``None``.
 
     Raises:
         SpecError: Unknown model name (the message lists the valid ones), or a new model that
@@ -316,7 +317,7 @@ class Compose:
         vanilla = {
             name: self.load_vanilla(name, version) for name in vanilla_patterns(compose_spec)
         }
-        model = entity_model(spec)
+        model = painted_model(spec)
         if model is not None:
             material, shade = compose_maps(
                 compose_spec,
@@ -555,7 +556,7 @@ class Validate:
         """Validate each face and merge the results (see :func:`merge_reports`)."""
         colors = None if ctx.guide is None else ctx.guide.colors
         vctx = ValidationContext.from_spec(
-            ctx.spec, ctx.palette, ctx.reference_mask, colors, entity_model(ctx.spec)
+            ctx.spec, ctx.palette, ctx.reference_mask, colors, painted_model(ctx.spec)
         )
         reports = {
             face: merge_frame_reports(
@@ -613,7 +614,8 @@ class RenderPreview:
 
     In mode='vanilla' a last row shows the vanilla texture next to the result; with
     ``compare_with``, another one shows the game texture to judge it against. With ``in_hand``,
-    an item gets a row with the player holding it (SPEC-024). An animated texture gets a row with
+    an item gets a row with the player holding it (SPEC-024), and a 3D one is drawn as a model
+    everywhere (SPEC-031). An animated texture gets a row with
     its frames (SPEC-029).
     """
 
@@ -623,17 +625,16 @@ class RenderPreview:
         """Render the sheet with the resolved palette."""
         faces = ctx.require_faces()
         main = faces[_main_face(faces)]
-        match ctx.spec.kind:
-            case TextureKind.ITEM:
-                rows = item_panels(main, ctx.palette)
-            case TextureKind.BLOCK:
-                rows = block_panels(faces, ctx.palette)
-            case TextureKind.ENTITY:
-                rows = entity_panels(main)
+        model = painted_model(ctx.spec)
+        if ctx.spec.kind is TextureKind.ENTITY or model is not None:
+            rows = entity_panels(main)
+        elif ctx.spec.kind is TextureKind.ITEM:
+            rows = item_panels(main, ctx.palette)
+        else:
+            rows = block_panels(faces, ctx.palette)
         moving = {face: own for face, own in ctx.frames.items() if not is_still(own)}
         if moving:
             rows.append(frames_row(moving[_main_face(moving)]))
-        model = entity_model(ctx.spec)
         if model is not None:
             rows.append(model_views(main, model))
         if ctx.spec.mode is Mode.VANILLA and ctx.source is not None:
@@ -648,6 +649,9 @@ class RenderPreview:
         if ctx.comparison is not None:
             tiled = ctx.spec.kind is TextureKind.BLOCK
             rows.append(game_row(main, ctx.comparison, tiled=tiled))
-        if ctx.spec.in_hand is not None:
-            rows.append(held_row(main, ctx.spec.in_hand))
+        pose = ctx.spec.in_hand
+        if model is not None and isinstance(pose, HeldModel):
+            rows.append(held_model_row(main, model, hold_model(model, pose)))
+        elif pose is not None and not isinstance(pose, HeldModel):
+            rows.append(held_row(main, pose))
         return replace(ctx, preview=compose_sheet(rows))

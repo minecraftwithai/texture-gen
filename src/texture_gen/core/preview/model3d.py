@@ -8,6 +8,7 @@ what is behind (SPEC-027).
 """
 
 import math
+from collections.abc import Mapping
 
 import numpy as np
 from numpy.typing import NDArray
@@ -113,7 +114,7 @@ def _piece_samples(
 
 
 def _part_samples(
-    atlas: RGBAImage, part: PartSpec, density: int
+    atlas: RGBAImage, part: PartSpec, density: int, light: Mapping[CubeFace, float]
 ) -> tuple[Points, NDArray[np.uint8]]:
     """Points and lit colors of every visible texel sample of one part."""
     points, colors = [], []
@@ -123,7 +124,7 @@ def _part_samples(
             for face, piece in face_uv(cube).items():
                 pts, texels = _piece_samples(atlas, cube, face, piece, density)
                 points.append(pts)
-                colors.append(lit(texels, FACE_LIGHT[face]))
+                colors.append(lit(texels, light[face]))
             continue
         # Rects as laid out without mirror; _face_points then reflects x for mirrored boxes.
         plain = cube.model_copy(update={"mirror": False})
@@ -139,7 +140,7 @@ def _part_samples(
             keep = texels[:, 3] > 0
             pts = _face_points(cube, face, s.ravel(), t.ravel())[keep]
             points.append(pts)
-            colors.append(lit(texels[keep], FACE_LIGHT[face]))
+            colors.append(lit(texels[keep], light[face]))
     if not points:
         return np.zeros((0, 3)), np.zeros((0, 4), dtype=np.uint8)
     pts = np.concatenate(points)
@@ -172,10 +173,13 @@ def sample_density(scale: float) -> int:
 
 
 def model_samples(
-    atlas: RGBAImage, model: ModelSpec, density: int
+    atlas: RGBAImage,
+    model: ModelSpec,
+    density: int,
+    light: Mapping[CubeFace, float] = FACE_LIGHT,
 ) -> tuple[Points, NDArray[np.uint8]]:
     """Points and lit colors of every visible texel sample of ``model``."""
-    samples = [_part_samples(atlas, part, density) for part in model.parts]
+    samples = [_part_samples(atlas, part, density, light) for part in model.parts]
     return np.concatenate([p for p, _ in samples]), np.concatenate([c for _, c in samples])
 
 

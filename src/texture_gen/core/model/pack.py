@@ -22,6 +22,8 @@ ATLAS_SIZES: tuple[tuple[int, int], ...] = (
     (1024, 1024),
 )
 """``(width, height)`` tried in order; the first one where every box fits is used."""
+SMALL_ATLAS_SIZES = ((16, 16), (32, 16), (32, 32), *ATLAS_SIZES)
+"""The same for items and single parts, which have few boxes."""
 MAX_CUBES = 256
 MAX_IMPORTED_CUBES = 1024
 """The same for a ready-made model: nobody has to describe its boxes."""
@@ -94,11 +96,11 @@ def _placed(cube: CubeSpec, uv: tuple[int, int] | None) -> CubeSpec:
     return cube if uv is None else cube.model_copy(update={"uv": uv})
 
 
-def pack_uvs(model: ModelSpec) -> ModelSpec:
+def pack_uvs(model: ModelSpec, atlas_sizes: tuple[tuple[int, int], ...] = ATLAS_SIZES) -> ModelSpec:
     """Give every box a ``uv`` and the model an atlas size.
 
     Boxes with a ``uv`` stay where they are. The others are put on shelves, tallest first
-    (ties in part and box order), in the first size of :data:`ATLAS_SIZES` where all fit, or
+    (ties in part and box order), in the first of ``atlas_sizes`` where all fit, or
     in the model's own size when it has one (an explicit ``uv`` outside it is left for
     :func:`check_model` to report).
 
@@ -109,7 +111,7 @@ def pack_uvs(model: ModelSpec) -> ModelSpec:
     if model.texture_width is not None and model.texture_height is not None:
         sizes: tuple[tuple[int, int], ...] = ((model.texture_width, model.texture_height),)
     else:
-        sizes = ATLAS_SIZES
+        sizes = atlas_sizes
     for width, height in sizes:
         if not fixed and any(
             u + fw > width or v + fh > height
@@ -178,14 +180,18 @@ def check_model(model: ModelSpec) -> None:
         raise SpecError(msg)
 
 
-def resolve_model(model: str | ModelSpec) -> ModelSpec:
+def resolve_model(model: str | ModelSpec, *, small: bool = False) -> ModelSpec:
     """The model to paint: a vanilla one by name, or a new one placed and checked.
+
+    Args:
+        model: The name or the model.
+        small: It is an item: its atlas may be smaller than a mob's.
 
     Raises:
         SpecError: Unknown name, or a new model that does not fit or is not valid.
     """
     if isinstance(model, str):
         return get_model(model).model
-    placed = pack_uvs(model)
+    placed = pack_uvs(model, SMALL_ATLAS_SIZES if small else ATLAS_SIZES)
     check_model(placed)
     return placed

@@ -19,7 +19,7 @@ Arquitetura geral: [`../PLAN.md`](../PLAN.md).
 | [007](SPEC-007-postprocess.md) | Pós-processamento | 2 | 002 | ✅ | Done |
 | [008](SPEC-008-validation.md) | Validação e métricas | 2 | 001, 002 | ✅ | Done |
 | [009](SPEC-009-preview.md) | Prévias | 2 | 001, 002 | ✅ | Done |
-| [010](SPEC-010-minecraft-export.md) | Export Minecraft | 4 | 001, 029, 031 | — | Todo |
+| [010](SPEC-010-minecraft-export.md) | Export Minecraft | 4 | 001, 029, 031 | — | Review |
 | [011](SPEC-011-pipeline-service.md) | Pipeline e TextureService | 4 | 003–009 | ✅ | Done |
 | [012](SPEC-012-cli.md) | CLI `texgen` | 5 | 011 | — | Todo |
 | [013](SPEC-013-mcp-server.md) | MCP server | 5 | 011 | ✅ | Review |
@@ -40,7 +40,7 @@ Arquitetura geral: [`../PLAN.md`](../PLAN.md).
 | [028](SPEC-028-tapered-shapes.md) | Formas que engrossam e afinam | 3 | 022, 023, 027 | — | Review |
 | [029](SPEC-029-animated-textures.md) | Texturas animadas | 3 | 016, 022, 026 | — | Review |
 | [030](SPEC-030-import-models.md) | Abrir modelos do Blockbench | 3 | 021, 025, 026 | — | Review |
-| [031](SPEC-031-hand-models.md) | Itens 3D para a mão | 3 | 021, 024, 030 | — | Todo |
+| [031](SPEC-031-hand-models.md) | Itens 3D para a mão | 3 | 021, 024, 030 | — | Review |
 | [032](SPEC-032-chat-images.md) | Imagens do Chat | 5 | 013, 025 | — | Todo |
 
 Status possíveis: `Todo` → `In progress` → `Review` → `Done` (ou `Blocked`, com motivo; `Superseded`, com a SPEC que substitui).

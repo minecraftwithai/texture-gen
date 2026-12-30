@@ -56,7 +56,7 @@ class ValidationContext:
         color = spec.post.outline_color
         drawn = spec.compose is not None and spec.compose.is_drawn
         return cls(
-            kind=spec.kind,
+            kind=spec.kind if model is None else TextureKind.ENTITY,  # an atlas, not a drawing
             palette=palette,
             max_colors=spec.post.max_colors,
             reference_mask=reference_mask,

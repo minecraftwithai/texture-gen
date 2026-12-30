@@ -5,14 +5,11 @@ from collections.abc import Iterable
 
 import numpy as np
 
-from texture_gen.core.model.pack import ATLAS_SIZES, footprint, shelves
+from texture_gen.core.model.pack import SMALL_ATLAS_SIZES, footprint, shelves
 from texture_gen.core.model.uv import Rect, face_rects
 from texture_gen.domain.model import CubeSpec, ModelSpec
 from texture_gen.domain.types import RGBAImage
 from texture_gen.errors import SpecError
-
-CROP_SIZES = ((16, 16), (32, 16), (32, 32), *ATLAS_SIZES)
-"""``(width, height)`` tried in order."""
 
 
 def _pieces(cube: CubeSpec) -> list[Rect]:
@@ -61,7 +58,7 @@ def crop_parts(
     rects = dict.fromkeys(rect for part in parts for cube in part.cubes for rect in _pieces(cube))
     sizes = {rect: (rect[2], rect[3]) for rect in rects}
     area = sum(w * h for w, h in sizes.values())
-    for width, height in CROP_SIZES:
+    for width, height in SMALL_ATLAS_SIZES:
         if width * height < area:
             continue
         places = shelves(sizes, np.zeros((height, width), dtype=bool))

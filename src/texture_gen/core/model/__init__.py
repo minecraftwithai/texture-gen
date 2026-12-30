@@ -4,6 +4,7 @@ from texture_gen.core.model.bbmodel import to_bbmodel, with_texture
 from texture_gen.core.model.crop import crop_parts
 from texture_gen.core.model.geometry import euler_matrix, matrix_euler, part_corners
 from texture_gen.core.model.importer import ImportedModel, parse_bbmodel
+from texture_gen.core.model.item_json import HeldShape, display_matrix, hold_model, item_model
 from texture_gen.core.model.pack import (
     ATLAS_SIZES,
     MAX_CUBES,
@@ -36,17 +37,21 @@ from texture_gen.core.model.vanilla import (
 __all__ = [
     "ATLAS_SIZES",
     "MAX_CUBES",
+    "HeldShape",
     "ImportedModel",
     "Rect",
     "VanillaModel",
     "check_model",
     "crop_parts",
     "describe_model",
+    "display_matrix",
     "euler_matrix",
     "face_rects",
     "face_uv",
     "footprint",
     "get_model",
+    "hold_model",
+    "item_model",
     "list_models",
     "matrix_euler",
     "model_info",

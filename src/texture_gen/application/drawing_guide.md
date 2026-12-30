@@ -121,6 +121,28 @@ describe its boxes again. Then `"kind": "entity"` with `"model": "<name>"`, and 
 `part` and `face` layers (`list_models` with that name gives the rectangles). The `.bbmodel` that
 comes out keeps the groups and animations. `parts: ["club"]` takes only what the mob holds.
 
+### 3D in the hand: an item with a model
+
+The game shows some items flat in the inventory and as a 3D model in the hand (spyglass, trident).
+Do it when the user wants a 3D weapon, or the one a mob carries. Make two textures: the flat icon as
+always, and an item with `compose.model`: new boxes, or a part taken from a mob with `import_model`.
+
+```json
+{"name": "iron_mallet_in_hand", "kind": "item", "mode": "compose", "compose": {
+ "model": {"parts": [
+  {"name": "handle", "cubes": [{"origin": [-1, 0, -1], "size": [2, 16, 2]}]},
+  {"name": "head", "cubes": [{"origin": [-5, 16, -3], "size": [10, 6, 6]}]}]},
+ "materials": {"wood": {"color": "#6b4423", "pattern": "noise"},
+  "iron": {"color": "#a9b2ba", "pattern": "noise"}},
+ "layers": [{"part": "handle", "material": "wood"},
+  {"part": "head", "material": "iron", "shading": "bevel"}]},
+ "in_hand": {"grip": [0, 3, 0], "tip": "up", "icon": "iron_mallet"}}
+```
+
+`grip` is the point of the model inside the fist and `tip` where the far end points in the model (a
+mob's club usually points `"north"`). Leave `icon` out to show the model in the inventory too. The
+result has `<name>.item.json`, the model for the game; `export_texture` puts it in the mod.
+
 ### Things that move: `animation`
 
 Items and blocks only (a mob moves with its model). The still drawing must be good first: animate

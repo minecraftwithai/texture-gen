@@ -11,6 +11,7 @@ import numpy as np
 from pydantic import ValidationError
 
 from texture_gen.application.layout import (
+    SPEC_SUFFIX,
     TextureFiles,
     mcmeta_file,
     sidecar_candidates,
@@ -23,6 +24,8 @@ from texture_gen.core.compose import vanilla_patterns
 from texture_gen.core.model import (
     crop_parts,
     describe_model,
+    hold_model,
+    item_model,
     list_models,
     model_info,
     parse_bbmodel,
@@ -56,6 +59,7 @@ from texture_gen.domain.animation import Animation, frame_compose
 from texture_gen.domain.catalog import PaletteInfo
 from texture_gen.domain.color import SNAKE_CASE
 from texture_gen.domain.export import ExportResult
+from texture_gen.domain.hand import HeldModel
 from texture_gen.domain.model import ModelImport, ModelInfo, ModelSource, ModelSpec, Vec3
 from texture_gen.domain.patch import PixelEdit
 from texture_gen.domain.reference import ReferenceAnalysis, ReferenceColor
@@ -70,6 +74,7 @@ from texture_gen.domain.vanilla import (
     VanillaTextureList,
 )
 from texture_gen.errors import ExportError, GenerationError, SpecError
+from texture_gen.infra.exporter import AssetsExporter
 from texture_gen.infra.image_io import load_image, save_gif, save_png
 from texture_gen.infra.rembg_remover import RembgRemover
 from texture_gen.infra.vanilla import VanillaLibrary
@@ -95,6 +100,8 @@ SPRITES = "_sprites"
 """Subfolder of the work dir with the imported drawings (SPEC-025)."""
 MODELS = "_models"
 """Subfolder of the work dir with the imported Blockbench models (SPEC-030)."""
+ANY_MOD = "modid"
+"""Namespace of the files that are not in a mod yet."""
 MAX_PROJECT_BYTES = 64 * 1024 * 1024
 REFERENCE_PREVIEWS = "_reference"
 """Subfolder of the work dir with the reference analysis sheets (SPEC-019)."""
@@ -209,11 +216,11 @@ class TextureService:
 
         Args:
             workdir: Folder that receives one subfolder per texture.
-            exporter: Writes into a mod's assets (SPEC-010); without it ``export`` fails.
+            exporter: Writes into a mod's assets; by default the one of SPEC-010.
             vanilla: The user's Minecraft textures; by default found from the environment.
         """
         self._workdir = Path(workdir)
-        self._exporter = exporter
+        self._exporter = exporter or AssetsExporter()
         self._vanilla = vanilla or VanillaLibrary.from_env(os.environ)
 
     def generate(self, spec: TextureSpec) -> TextureResult:
@@ -231,7 +238,10 @@ class TextureService:
             ExportError: A file cannot be written.
         """
         resolved = resolve_spec(self._pin_compose(self._pin_vanilla(self._expand(spec))))
-        return self._make(resolved, TextureFiles(self._workdir / resolved.name, resolved.name))
+        result = self._make(resolved, TextureFiles(self._workdir / resolved.name, resolved.name))
+        if resolved.export is None:
+            return result
+        return result.model_copy(update={"exported": self.export(result, resolved.export)})
 
     def _make(self, resolved: TextureSpec, files: TextureFiles) -> TextureResult:
         pipeline = build_pipeline(
@@ -521,18 +531,53 @@ class TextureService:
         return SpriteImport(sprites=sprites, preview_path=preview)
 
     def export(self, result: TextureResult, export: ExportSpec) -> ExportResult:
-        """Write a generated texture into a mod's assets.
+        """Write a generated texture into a mod's assets (SPEC-010).
 
         Raises:
-            ExportError: No exporter is configured, or the export failed.
+            ExportError: The export failed; nothing was written.
         """
-        if self._exporter is None:
-            msg = (
-                "Minecraft export is not available yet (SPEC-010): copy the PNGs from "
-                f"{self._workdir} into assets/{export.modid}/textures/ by hand"
-            )
-            raise ExportError(msg)
         return self._exporter.export(result, export)
+
+    def export_texture(self, name: str, export: ExportSpec) -> ExportResult:
+        """The same for a texture generated before, by name.
+
+        Args:
+            name: The ``name`` of its spec.
+            export: Mod id, resources folder and options.
+
+        Returns:
+            The files created, updated, already right and left alone, and what is left to do.
+
+        Raises:
+            SpecError: No texture with that name in the work dir.
+            ExportError: The export failed; nothing was written.
+        """
+        return self.export(self._generated(name), export)
+
+    def _generated(self, name: str) -> TextureResult:
+        """What :meth:`generate` left in the work dir."""
+        files = TextureFiles(self._workdir / name, name)
+        made = sorted(path.parent.name for path in self._workdir.glob(f"*/*{SPEC_SUFFIX}"))
+        if name not in made:
+            listed = ", ".join(made) or "none yet"
+            msg = f"no generated texture named {name!r}: {listed}. Call generate_texture first"
+            raise SpecError(msg)
+        spec = TextureSpec.model_validate_json(files.spec.read_text(encoding="utf-8"))
+        textures = [*files.faces(spec).values()]
+        missing = [path.name for path in textures if not path.is_file()]
+        if missing:
+            msg = f"{', '.join(missing)} is gone: generate {name!r} again"
+            raise SpecError(msg)
+        report = Report.model_validate_json(files.report.read_text(encoding="utf-8"))
+        extra = [files.emissive] if files.emissive.is_file() else []
+        return TextureResult(
+            texture_paths=(*textures, *extra),
+            preview_paths=(files.preview,),
+            report=report.model_copy(update={"spec": spec}),
+            animation_path=files.gif if files.gif.is_file() else None,
+            model_path=files.bbmodel if files.bbmodel.is_file() else None,
+            item_model_path=files.item_model if files.item_model.is_file() else None,
+        )
 
     def schema(self) -> dict[str, Any]:
         """JSON Schema of ``TextureSpec``, with a description on every field."""
@@ -613,7 +658,7 @@ class TextureService:
             own = spec.compose.model_copy(update={"model": model})
             spec = spec.model_copy(update={"compose": own})
         if model is not None:
-            canvas = resolve_model(model).atlas
+            canvas = resolve_model(model, small=spec.kind is TextureKind.ITEM).atlas
         assert spec.compose is not None
         version = spec.compose.version
 
@@ -725,7 +770,7 @@ class TextureService:
             save_png(ctx.emissive, files.emissive)
             written = (*written, files.emissive)
         save_png(preview, files.preview)
-        model_path = None
+        model_path = item_model_path = None
         if spec.compose is not None and spec.compose.model is not None:
             texture = files.faces(spec)[Face.ALL].read_bytes()
             model = resolve_model(spec.compose.model)
@@ -736,6 +781,11 @@ class TextureService:
                     report = _with_issue(report, _source_missing(model.source.path))
             _write_text(files.bbmodel, json.dumps(project, sort_keys=True, indent=2) + "\n")
             model_path = files.bbmodel
+            if isinstance(spec.in_hand, HeldModel):
+                shape = hold_model(model, spec.in_hand)
+                data = item_model(model, shape, f"{ANY_MOD}:item/{spec.name}")
+                _write_text(files.item_model, json.dumps(data, indent=2) + "\n")
+                item_model_path = files.item_model
         _write_text(files.report, report.to_json() + "\n")
         _write_text(files.spec, spec_json(spec))
         return TextureResult(
@@ -744,6 +794,7 @@ class TextureService:
             report=report,
             animation_path=animation_path,
             model_path=model_path,
+            item_model_path=item_model_path,
         )
 
 

@@ -62,8 +62,8 @@ def build_pipeline(
     - vanilla (item or block): load vanilla → recolor → validate → preview (no palette, no post)
     - compose (item or block): [load reference → preprocess → analyze, with compose.reference]
       → palette (material ramps) → compose → post (no extra light) → validate → preview
-    - compose+entity: the same on the model's atlas (SPEC-020), post only clamps; the preview
-      adds the model in 3D
+    - compose on a model (entity or 3D item): the same on the model's atlas (SPEC-020), post
+      only clamps; the preview adds the model in 3D
 
     With ``spec.edits``, the pixel edits are applied right before validate (SPEC-022). With
     ``spec.animation``, the stages that draw become a single ``animate`` stage (SPEC-029).
@@ -84,7 +84,7 @@ def build_pipeline(
     if spec.mode is Mode.COMPOSE:
         post = (
             PostProcess(clamp_only=True)
-            if spec.kind is TextureKind.ENTITY
+            if spec.compose is not None and spec.compose.model is not None
             else PostProcess(light=False, seamless=True)
         )
         made = _made(spec, Compose(load_vanilla), post)

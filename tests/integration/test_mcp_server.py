@@ -33,6 +33,7 @@ TOOLS = {
     "get_vanilla_texture",
     "download_minecraft",
     "analyze_reference",
+    "export_texture",
     "import_model",
     "import_pixel_art",
     "list_models",

@@ -1,6 +1,6 @@
 # SPEC-031 — Itens 3D para a mão
 
-- **Status:** Todo
+- **Status:** Review
 - **Fase:** 3
 - **Depende de:** SPEC-021, SPEC-024, SPEC-030
 - **Pacotes afetados:** `src/texture_gen/domain/` (`hand.py`, `spec.py`), `src/texture_gen/core/model/item_json.py`,
@@ -27,7 +27,7 @@ do jogo.
 ## Interface
 ```python
 class HeldModel(DomainModel):
-    grip: Vec3 | None = None          # ponto do molde que fica na mão; null: o meio da base
+    grip: Vec3 | None = None          # ponto do molde que fica na mão; null: no meio, perto da base
     tip: Literal["up", "down", "north", "south", "east", "west"] = "up"   # para onde a ponta aponta no molde
     icon: str | None = None           # textura plana do inventário, ex.: "ogre_club"
     thirdperson: ItemDisplay | None = None
@@ -40,29 +40,31 @@ class HeldModel(DomainModel):
 ```
 
 ## Regras e comportamento
-- O molde é girado em passos de 90° até a ponta apontar para cima e movido até `grip` ficar no centro do item (8, 8, 8). A
-  textura não muda: cada face do JSON aponta para o seu pedaço, com a rotação de UV certa.
-- Coordenadas do jogo vão de −16 a 32: o modelo passa no máximo 24 pixels de `grip` para cada lado. Passou, erro com a
-  medida.
+- O molde só é movido até `grip` ficar no centro do item (8, 8, 8). O giro que põe a ponta para cima fica na pose (`display`),
+  então nenhuma caixa gira e a textura não muda.
+- Coordenadas do jogo vão de −16 a 32: o modelo passa no máximo 24 pixels de `grip` para cada lado. Passou, as caixas são
+  reduzidas no arquivo e a escala da pose compensa. Só dá erro, com a medida, se a escala final passar de 4, o limite do jogo.
 - Parte com rotação vira a `rotation` do elemento: `axis`/`angle` quando é num eixo só, `x`/`y`/`z` quando é em mais de um
   (formato conferido no 26.4.1).
-- A mão esquerda é o espelho da direita, como no jogo.
-- Sem pose, usa a padrão de um item segurado pelo meio, igual à de uma arma.
+- A mão esquerda é o espelho da direita, como no jogo. As duas saem escritas.
+- Sem pose, usa a de uma arma do jogo, segurada por `grip`. Um modelo com mais de 24 pixels fica do tamanho de um de 24.
 - Com `icon`, o jogo mostra o desenho plano no inventário, no chão, na moldura e na prateleira, e o modelo 3D na mão. Sem
   `icon`, o modelo 3D aparece em todo lugar.
 - `size` não vale, como em mobs: a textura segue o molde.
 - Sem `in_hand`, um item com molde usa o `HeldModel` padrão.
 
 ## Critérios de aceite
-- [ ] CA1 Para as 6 direções de `tip`, com e sem espelho, cada canto de cada face do JSON recebe o mesmo pixel que no molde.
-- [ ] CA2 A clava importada do ogro dá o mesmo resultado do script usado antes: 11 caixas, mesmas medidas e mesma aparência.
-- [ ] CA3 A prévia na mão usa o modelo 3D nas três vistas.
-- [ ] CA4 O JSON só tem campos que o jogo lê, e as coordenadas ficam entre −16 e 32.
-- [ ] CA5 Modelo grande demais dá erro com a medida e o que fazer.
-- [ ] CA6 Itens planos com `in_hand` continuam iguais (goldens).
+- [x] CA1 Para as 6 direções de `tip`, com e sem espelho, cada canto de cada face do JSON recebe o mesmo pixel que no molde.
+- [x] CA2 A clava importada do ogro dá o mesmo resultado do script usado antes: 11 caixas, mesmas medidas e mesma aparência.
+- [x] CA3 A prévia na mão usa o modelo 3D nas três vistas.
+- [x] CA4 O JSON só tem campos que o jogo lê, e as coordenadas ficam entre −16 e 32.
+- [x] CA5 Modelo muito longo cabe no arquivo e mantém o tamanho na mão; escala acima do limite do jogo dá erro com o que fazer.
+- [x] CA6 Itens planos com `in_hand` continuam iguais (goldens).
 
 ## Testes
 Unit e propriedade (mapa de UV em cada orientação), integração (serviço e MCP), golden da prévia.
 
 ## Notas
 - As regras do JSON foram conferidas no jogo 26.4.1: `spyglass_in_hand`, `iron_spear` e a classe que lê os elementos.
+- 2026-12-30: girar as caixas em passos de 90° foi trocado pelo giro na pose: mais simples e vale para qualquer direção.
+- 2026-12-30: um item 3D não aceita `animation` nem `compare_with`, que são de desenhos planos.

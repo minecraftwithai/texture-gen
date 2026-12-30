@@ -1,6 +1,6 @@
 # SPEC-010 — Export para o Minecraft
 
-- **Status:** Todo
+- **Status:** Review
 - **Fase:** 4
 - **Depende de:** SPEC-001, SPEC-029, SPEC-031
 - **Pacotes afetados:** `src/texture_gen/infra/exporter/`, `src/texture_gen/domain/` (`export.py`, `spec.py`),
@@ -33,7 +33,8 @@ Escrever PNGs e JSONs na estrutura de `assets/` de um mod Java (Fabric/NeoForge)
   - bloco: `cube_all` (uma face), `cube_column` (`side` e `top`, ex.: tronco), `cube_bottom_top` (e `bottom`), `orientable`
     (e `front`, que gira com o jogador).
   - item do bloco: `items/<name>.json` aponta para `<modid>:block/<name>`.
-- Blockstate: `"variants": {"": ...}`; `axis` em troncos; `facing` em blocos com frente.
+- Blockstate: `"variants": {"": ...}`; `facing` em blocos com frente; `axis` em troncos, quando pedido (`block_state`), porque
+  o código do bloco precisa ter essa propriedade.
 - `lang/en_us.json`: `item.<modid>.<name>` / `block.<modid>.<name>` com nome legível (`cyan_ore` → `Cyan Ore`) ou o
   `display_name` pedido, preservando as chaves e a ordem existentes. Mobs: `entity.<modid>.<name>`.
 - Tool `export_texture` no MCP: recebe o nome de uma textura já gerada.
@@ -52,6 +53,7 @@ class ExportSpec(DomainModel):
     overwrite: bool = False
     dry_run: bool = False
     display_name: str | None = None
+    block_state: Literal["auto", "simple", "axis", "facing"] = "auto"
     item_definitions: bool = True       # items/<name>.json; false antes do Minecraft 1.21.4
 
 class TextureService:
@@ -61,7 +63,7 @@ class TextureService:
 ## Regras e comportamento
 - **Template Method**: `Exporter.export()` define o fluxo (texturas → modelos → definições → lang); cada tipo implementa
   a sua parte.
-- `root` precisa existir. Se terminar em `assets` ou `assets/<modid>`, a pasta certa é usada.
+- `root` precisa existir. Vale a pasta do projeto, `src/main/resources`, `assets` ou `assets/<modid>`: a certa é usada.
 - Arquivo que já existe e é igual: não é tocado nem listado como alterado. Diferente: `skipped`, a menos que `overwrite`.
 - Exceção segura: `items/<icon>.json` escrito por esta ferramenta para o desenho plano é trocado pelo que escolhe entre o
   plano e o 3D, sem `overwrite`, porque nada do usuário se perde.
@@ -71,14 +73,14 @@ class TextureService:
   código, item que precisa ser registrado.
 
 ## Critérios de aceite
-- [ ] CA1 Export de item e de bloco `cube_all` gera exatamente os arquivos esperados (testado em `tmp_path`).
-- [ ] CA2 JSON escrito com indentação de 2 espaços, UTF-8 e newline final.
-- [ ] CA3 Arquivo existente e diferente + `overwrite=False` ⇒ ignorado e listado em `skipped`.
-- [ ] CA4 `lang` existente mantém as chaves antigas e adiciona a nova.
-- [ ] CA5 `dry_run` não escreve nada e retorna o plano.
-- [ ] CA6 `modid` inválido (fora de `^[a-z0-9_.-]+$`) gera erro.
-- [ ] CA7 Tronco, bloco com frente, textura animada, mob e item 3D com ícone geram os arquivos com o mesmo formato dos do jogo.
-- [ ] CA8 Um erro no meio do caminho não deixa nenhum arquivo escrito.
+- [x] CA1 Export de item e de bloco `cube_all` gera exatamente os arquivos esperados (testado em `tmp_path`).
+- [x] CA2 JSON escrito com indentação de 2 espaços, UTF-8 e newline final.
+- [x] CA3 Arquivo existente e diferente + `overwrite=False` ⇒ ignorado e listado em `skipped`.
+- [x] CA4 `lang` existente mantém as chaves antigas e adiciona a nova.
+- [x] CA5 `dry_run` não escreve nada e retorna o plano.
+- [x] CA6 `modid` inválido (fora de `^[a-z0-9_.-]+$`) gera erro.
+- [x] CA7 Tronco, bloco com frente, textura animada, mob e item 3D com ícone geram os arquivos com o mesmo formato dos do jogo.
+- [x] CA8 Um erro no meio do caminho não deixa nenhum arquivo escrito.
 
 ## Testes
 Unit + integração em `tmp_path`, com snapshot dos JSONs.
@@ -88,3 +90,5 @@ Unit + integração em `tmp_path`, com snapshot dos JSONs.
   (`domain/export.py`: `created`, `updated`, `skipped`). `TextureService(exporter=...)` delega o `export` para ele.
 - 2026-12-30: atualizada com o formato do jogo 26.4.1 (`items/`), animação e itens 3D. `format_version` virou
   `item_definitions`: a única diferença entre as versões que importa aqui.
+- 2026-12-30: `ExportResult` ganhou `root`, `unchanged` e `notes`. `spec.export` passou a valer: com ele, o `generate` também
+  escreve no mod. Se a escrita falha no meio, o que já foi escrito é desfeito.

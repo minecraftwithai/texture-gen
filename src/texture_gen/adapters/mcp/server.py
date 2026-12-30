@@ -20,12 +20,13 @@ from pydantic import Field
 
 from texture_gen.adapters.mcp.paths import PathPolicy
 from texture_gen.application import TextureService
+from texture_gen.domain.export import ExportResult
 from texture_gen.domain.model import ModelImport, ModelSpec
 from texture_gen.domain.patch import PixelEdit
 from texture_gen.domain.reference import ReferenceAnalysis
 from texture_gen.domain.report import TextureResult
 from texture_gen.domain.sizes import MAX_SIZE
-from texture_gen.domain.spec import TextureSpec
+from texture_gen.domain.spec import MODID_PATTERN, ExportSpec, TextureSpec
 from texture_gen.domain.sprite import MAX_SPRITE_SIDE, SpriteImport
 from texture_gen.domain.types import TextureKind
 from texture_gen.domain.vanilla import VanillaTextureInfo
@@ -156,6 +157,10 @@ def _summary(result: TextureResult) -> str:
         summary["animation_path"] = str(result.animation_path)
     if result.model_path is not None:
         summary["model_path"] = str(result.model_path)
+    if result.exported is not None:
+        summary["exported"] = result.exported.model_dump(mode="json")
+    if result.item_model_path is not None:
+        summary["item_model_path"] = str(result.item_model_path)
     return json.dumps(summary, ensure_ascii=False)
 
 
@@ -194,7 +199,29 @@ def _checked_spec(spec: TextureSpec, policy: PathPolicy) -> TextureSpec:
         spec = spec.model_copy(update={"compose": compose.model_copy(update={"reference": guide})})
     if compose is not None and isinstance(compose.model, ModelSpec) and compose.model.source:
         policy.check(compose.model.source.path)
+    if spec.export is not None:
+        policy.check(spec.export.root)
     return spec
+
+
+def _export_result(result: ExportResult, export: ExportSpec) -> CallToolResult:
+    """The files by their path inside the mod: absolute ones would repeat its folder."""
+    root = result.root or export.root
+
+    def short(paths: tuple[Path, ...]) -> list[str]:
+        return [str(p.relative_to(root)) if p.is_relative_to(root) else str(p) for p in paths]
+
+    summary = {
+        "mod": str(root),
+        "dry_run": export.dry_run,
+        "created": short(result.created),
+        "updated": short(result.updated),
+        "skipped": short(result.skipped),
+        "unchanged": short(result.unchanged),
+        "notes": result.notes,
+    }
+    text = json.dumps(summary, ensure_ascii=False)
+    return CallToolResult(content=[TextContent(type="text", text=text)])
 
 
 def _analysis_result(analysis: ReferenceAnalysis) -> CallToolResult:
@@ -355,6 +382,52 @@ def _add_model_tools(server: MCPServer, service: TextureService, policy: PathPol
             return _model_result(service.import_model(path, name, tuple(parts or ()), texture))
 
 
+def _add_export_tool(server: MCPServer, service: TextureService, policy: PathPolicy) -> None:
+    @server.tool(structured_output=False)
+    def export_texture(  # noqa: PLR0913, PLR0917
+        name: Annotated[str, Field(description="A generated texture, by the 'name' of its spec.")],
+        modid: Annotated[
+            str, Field(pattern=MODID_PATTERN, description="The mod's id, e.g. 'ogremod'.")
+        ],
+        mod_path: Annotated[
+            str, Field(description="The mod's folder, or its src/main/resources folder.")
+        ],
+        display_name: Annotated[
+            str | None,
+            Field(min_length=1, description="Name in the game. Null: from 'name' ('Cyan Ore')."),
+        ] = None,
+        overwrite: Annotated[
+            bool, Field(description="Replace files that are there and different.")
+        ] = False,
+        dry_run: Annotated[bool, Field(description="Only say what would be written.")] = False,
+        block_state: Annotated[
+            Literal["auto", "simple", "axis", "facing"],
+            Field(description="'axis' for logs and pillars; 'auto' turns blocks with a front."),
+        ] = "auto",
+        item_definitions: Annotated[
+            bool, Field(description="False for mods of Minecraft before 1.21.4.")
+        ] = True,
+    ) -> CallToolResult:
+        """Put a finished texture in the user's mod: PNG, models, blockstate and name.
+
+        Use it when the user approves a texture and wants it in the mod; ask for the mod id and
+        folder if you do not know them. Files of the user are never replaced unless 'overwrite'.
+        A 3D item (compose.model) with an icon: export both, the flat one and the 3D one. Tell the
+        user the 'notes': what is left to do in the code.
+        """
+        with _tool_errors():
+            export = ExportSpec(
+                modid=modid,
+                root=policy.check(Path(mod_path)),
+                overwrite=overwrite,
+                dry_run=dry_run,
+                display_name=display_name,
+                block_state=block_state,
+                item_definitions=item_definitions,
+            )
+            return _export_result(service.export_texture(name, export), export)
+
+
 def build_server(
     service: TextureService | None = None, policy: PathPolicy | None = None
 ) -> MCPServer:
@@ -372,6 +445,7 @@ def build_server(
     server = MCPServer(SERVER_NAME, instructions=INSTRUCTIONS)
     _add_image_tools(server, service, policy)
     _add_model_tools(server, service, policy)
+    _add_export_tool(server, service, policy)
 
     @server.tool()
     def get_spec_schema() -> dict[str, Any]:

@@ -37,17 +37,18 @@ def _instruction_specs() -> list[dict[str, Any]]:
 def test_guide_examples_work(service: TextureService) -> None:
     blocks = re.findall(r"```json\n(.*?)```", service.drawing_guide(), flags=re.DOTALL)
     specs = [TextureSpec.model_validate_json(block) for block in blocks]
-    assert [str(spec.kind) for spec in specs] == ["item", "block", "item", "item", "entity"]
+    assert [str(spec.kind) for spec in specs] == ["item", "item", "block", "item", "item", "entity"]
     for spec in specs:
         assert spec.compose is not None
-        assert spec.compose.is_drawn
+        assert spec.compose.is_drawn or spec.compose.model is not None
         assert service.generate(spec).report.passed
 
 
 def test_golden_greatsword(service: TextureService, golden: GoldenCheck) -> None:
     """SPEC-023 CA7: the sword the user approved, made of bands and a grid."""
     blocks = re.findall(r"```json\n(.*?)```", service.drawing_guide(), flags=re.DOTALL)
-    result = service.generate(TextureSpec.model_validate_json(blocks[3]))
+    (sword,) = [block for block in blocks if '"obsidian_greatsword"' in block]
+    result = service.generate(TextureSpec.model_validate_json(sword))
     with Image.open(result.texture_paths[0]) as img:
         golden("compose/obsidian_greatsword", np.asarray(img.convert("RGBA")))
 

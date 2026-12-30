@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from texture_gen.domain.export import MCMETA_SUFFIX
 from texture_gen.domain.spec import TextureSpec
 from texture_gen.domain.types import Face
 from texture_gen.pipeline import ordered_faces
@@ -14,8 +15,7 @@ REPORT_SUFFIX = ".report.json"
 PREVIEW_SUFFIX = "_preview.png"
 EMISSIVE_SUFFIX = "_emissive.png"
 BBMODEL_SUFFIX = ".bbmodel"
-MCMETA_SUFFIX = ".mcmeta"
-"""Added to the whole file name of an animated texture (``lava.png.mcmeta``), as the game wants."""
+ITEM_MODEL_SUFFIX = ".item.json"
 GIF_SUFFIX = ".gif"
 
 
@@ -51,6 +51,11 @@ class TextureFiles:
     def bbmodel(self) -> Path:
         """The Blockbench project of an entity painted on a model (SPEC-021)."""
         return self.folder / f"{self.name}{BBMODEL_SUFFIX}"
+
+    @property
+    def item_model(self) -> Path:
+        """The 3D item in the game's format (SPEC-031)."""
+        return self.folder / f"{self.name}{ITEM_MODEL_SUFFIX}"
 
     @property
     def gif(self) -> Path:

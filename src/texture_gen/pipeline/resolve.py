@@ -2,6 +2,7 @@
 
 from texture_gen.core.downscale import default_method, list_downscalers
 from texture_gen.core.model import resolve_model
+from texture_gen.domain.hand import HandPose, HeldModel, HeldParent
 from texture_gen.domain.model import ModelSpec
 from texture_gen.domain.spec import DownscaleSpec, TextureSpec
 from texture_gen.domain.types import Mode, TextureKind
@@ -35,6 +36,21 @@ def _is_drawn(spec: TextureSpec) -> bool:
     return spec.compose is not None and spec.compose.is_drawn
 
 
+def _is_3d_item(spec: TextureSpec) -> bool:
+    is_item = spec.kind is TextureKind.ITEM
+    return is_item and spec.compose is not None and spec.compose.model is not None
+
+
+def _in_hand(spec: TextureSpec) -> HeldParent | HandPose | HeldModel | None:
+    """A 3D item is always shown in the hand, whatever way its pose was written."""
+    pose = spec.in_hand
+    if not _is_3d_item(spec) or isinstance(pose, HeldModel):
+        return pose
+    if isinstance(pose, HandPose):
+        return HeldModel(thirdperson=pose.thirdperson, firstperson=pose.firstperson)
+    return HeldModel()
+
+
 def _tiling(spec: TextureSpec) -> str:
     if spec.post.tiling != _AUTO:
         return spec.post.tiling
@@ -46,7 +62,8 @@ def _outline(spec: TextureSpec) -> str:
         return "none"
     if spec.post.outline != _AUTO:
         return spec.post.outline
-    return "darken_base" if spec.kind is TextureKind.ITEM and not _is_drawn(spec) else "none"
+    flat = spec.kind is TextureKind.ITEM and not _is_3d_item(spec)
+    return "darken_base" if flat and not _is_drawn(spec) else "none"
 
 
 def _remove_orphans(spec: TextureSpec) -> bool:
@@ -63,7 +80,8 @@ def resolve_spec(spec: TextureSpec) -> TextureSpec:
     off, so the drawing comes out as written (SPEC-022).
     ``downscale.method``: edge_aware for items (mode without
     ``preserve_edges``), box for blocks. ``palette.max_colors`` with ``extract``: 6 for items, 8
-    for blocks. ``reference.path`` becomes absolute. A new entity model (SPEC-021) gets its boxes
+    for blocks. ``reference.path`` becomes absolute. A 3D item gets a pose for the hand
+    (SPEC-031). A new model (SPEC-021) gets its boxes
     placed and is checked, so the saved spec replays the same atlas. Applying it twice changes
     nothing.
 
@@ -95,13 +113,16 @@ def resolve_spec(spec: TextureSpec) -> TextureSpec:
         guide = compose.reference.model_copy(update={"path": compose.reference.path.absolute()})
         compose = compose.model_copy(update={"reference": guide})
     if compose is not None and isinstance(compose.model, ModelSpec):
-        compose = compose.model_copy(update={"model": resolve_model(compose.model)})
+        compose = compose.model_copy(
+            update={"model": resolve_model(compose.model, small=_is_3d_item(spec))}
+        )
     return spec.model_copy(
         update={
             "post": post,
             "palette": palette,
             "reference": reference,
             "compose": compose,
+            "in_hand": _in_hand(spec),
             "downscale": _downscale(spec),
         }
     )
