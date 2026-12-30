@@ -30,20 +30,37 @@ def _downscale(spec: TextureSpec) -> DownscaleSpec:
     return spec.downscale.model_copy(update={"method": _downscale_method(spec)})
 
 
+def _is_drawn(spec: TextureSpec) -> bool:
+    """Whether the texture is a hand-made drawing: nothing is retouched unless asked (SPEC-022)."""
+    return spec.compose is not None and spec.compose.is_drawn
+
+
+def _tiling(spec: TextureSpec) -> str:
+    if spec.post.tiling != _AUTO:
+        return spec.post.tiling
+    return "seamless" if spec.kind is TextureKind.BLOCK and not _is_drawn(spec) else "none"
+
+
 def _outline(spec: TextureSpec) -> str:
     if spec.mode is Mode.VANILLA:
         return "none"
-    if spec.post.outline == _AUTO:
-        return "darken_base" if spec.kind is TextureKind.ITEM else "none"
-    return spec.post.outline
+    if spec.post.outline != _AUTO:
+        return spec.post.outline
+    return "darken_base" if spec.kind is TextureKind.ITEM and not _is_drawn(spec) else "none"
+
+
+def _remove_orphans(spec: TextureSpec) -> bool:
+    value = spec.post.remove_orphans
+    return not _is_drawn(spec) if value == _AUTO else bool(value)
 
 
 def resolve_spec(spec: TextureSpec) -> TextureSpec:
     """Return ``spec`` with the defaults that depend on the texture kind made explicit.
 
     ``post.tiling``: seamless for blocks, none for items and entities. ``post.outline``:
-    darken_base for items,
-    none for blocks (always none for mode='vanilla', which keeps the drawing).
+    darken_base for items, none for blocks (always none for mode='vanilla', which keeps the
+    drawing). ``post.remove_orphans``: on. A compose spec with a ``grid`` layer turns the three
+    off, so the drawing comes out as written (SPEC-022).
     ``downscale.method``: edge_aware for items (mode without
     ``preserve_edges``), box for blocks. ``palette.max_colors`` with ``extract``: 6 for items, 8
     for blocks. ``reference.path`` becomes absolute. A new entity model (SPEC-021) gets its boxes
@@ -60,12 +77,11 @@ def resolve_spec(spec: TextureSpec) -> TextureSpec:
         SpecError: If ``downscale.method`` names no registered downscaler, or a new model does
             not fit or is not valid.
     """
-    tiles = spec.kind is TextureKind.BLOCK
-    post = spec.post
-    post = post.model_copy(
+    post = spec.post.model_copy(
         update={
-            "tiling": ("seamless" if tiles else "none") if post.tiling == _AUTO else post.tiling,
+            "tiling": _tiling(spec),
             "outline": _outline(spec),
+            "remove_orphans": _remove_orphans(spec),
         }
     )
     palette = spec.palette

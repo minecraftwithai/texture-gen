@@ -8,9 +8,16 @@ import pytest
 from PIL import Image
 
 from fixtures.images import smooth_noise_block, synthetic_sword
-from helpers.specs import block_reference_spec, block_spec, item_describe_spec, item_reference_spec
+from helpers.specs import (
+    ORE_LAYER,
+    STONE_LAYER,
+    block_compose,
+    block_reference_spec,
+    block_spec,
+    item_reference_spec,
+)
 from texture_gen.application import TextureService
-from texture_gen.domain.catalog import GeneratorInfo, PaletteInfo
+from texture_gen.domain.catalog import PaletteInfo
 from texture_gen.domain.color import Color
 from texture_gen.domain.export import ExportResult
 from texture_gen.domain.patch import PixelEdit
@@ -78,21 +85,16 @@ def test_reference_block(service: TextureService, tmp_path: Path, moss_ref: Path
     _check_outputs(result, folder, "mossy_block")
 
 
-def test_describe_block_with_faces(service: TextureService, tmp_path: Path) -> None:
+def test_block_with_faces(service: TextureService, tmp_path: Path) -> None:
     spec = block_spec(
         name="ore_column",
-        faces={"top": {"generator": "stone"}, "side": {"generator": "ore"}},
+        compose=block_compose(top=[STONE_LAYER], side=[STONE_LAYER, ORE_LAYER]),
         size=32,
     )
     result = service.generate(spec)
     folder = tmp_path / "out" / "ore_column"
     assert result.texture_paths == (folder / "ore_column_top.png", folder / "ore_column_side.png")
     _check_outputs(result, folder, "ore_column", size=32)
-
-
-def test_describe_item_is_not_available_yet(service: TextureService) -> None:
-    with pytest.raises(GenerationError, match="SPEC-006"):
-        service.generate(item_describe_spec())
 
 
 def test_missing_reference_names_the_stage(service: TextureService, tmp_path: Path) -> None:
@@ -105,7 +107,7 @@ def test_missing_reference_names_the_stage(service: TextureService, tmp_path: Pa
 # --------------------------------------------------------------------------- CA2
 
 
-@pytest.mark.parametrize("kind", ["item", "block", "describe"])
+@pytest.mark.parametrize("kind", ["item", "block", "compose"])
 def test_spec_json_reproduces_the_texture(
     kind: str,
     tmp_path: Path,
@@ -118,7 +120,7 @@ def test_spec_json_reproduces_the_texture(
     spec = {
         "item": lambda: item_reference_spec(relative),
         "block": lambda: block_reference_spec(relative),
-        "describe": block_spec,
+        "compose": block_spec,
     }[kind]()
     first = TextureService(workdir=tmp_path / "a").generate(spec)
     folder = first.texture_paths[0].parent
@@ -138,23 +140,24 @@ def test_spec_json_reproduces_the_texture(
 
 
 def test_patch_updates_texture_preview_and_report(service: TextureService) -> None:
-    result = service.generate(block_spec(faces={"all": {"generator": "stone"}}))
+    result = service.generate(block_spec(compose=block_compose(STONE_LAYER)))
     texture = result.texture_paths[0]
     preview_before = result.preview_paths[0].read_bytes()
-    assert result.report.metrics.orphan_pixels == 0
+    orphans_before = result.report.metrics.orphan_pixels
+    assert orphans_before is not None
 
     patched = service.patch(texture, [PixelEdit(x=5, y=5, color=Color("#ff00ff"))])
 
     assert tuple(_pixels(texture)[5, 5]) == (255, 0, 255, 255)
     assert patched.texture_paths == result.texture_paths
     assert patched.preview_paths[0].read_bytes() != preview_before
-    assert patched.report.metrics.orphan_pixels == 1
+    assert patched.report.metrics.orphan_pixels == orphans_before + 1
     saved = Report.model_validate_json(texture.with_name("cyan_ore.report.json").read_text("utf-8"))
     assert saved.to_json() == patched.report.to_json()
 
 
 def test_patch_one_face_keeps_the_others(service: TextureService) -> None:
-    spec = block_spec(faces={"top": {"generator": "stone"}, "side": {"generator": "stone"}})
+    spec = block_spec(compose=block_compose(top=[STONE_LAYER], side=[STONE_LAYER]))
     top, side = service.generate(spec).texture_paths
     side_before = side.read_bytes()
     patched = service.patch(top, [PixelEdit(x=0, y=0, color="transparent")], spec=spec)
@@ -191,11 +194,8 @@ def test_validate_missing_file(service: TextureService, tmp_path: Path) -> None:
 # --------------------------------------------------------------------------- catalog and export
 
 
-def test_schema_generators_and_palettes(service: TextureService) -> None:
+def test_schema_and_palettes(service: TextureService) -> None:
     assert service.schema() == TextureSpec.json_schema()
-    generators = service.generators()
-    assert all(isinstance(g, GeneratorInfo) for g in generators)
-    assert {"stone", "ore"} <= {g.name for g in generators}
     palettes = service.palettes()
     assert all(isinstance(p, PaletteInfo) for p in palettes)
     assert "vanilla_stone" in [p.name for p in palettes]

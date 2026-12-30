@@ -7,7 +7,7 @@ from numpy.typing import NDArray
 
 from texture_gen.core.color.oklab import srgb_to_oklab
 from texture_gen.core.color.ramp import build_ramp
-from texture_gen.core.generators.noise import fbm
+from texture_gen.core.noise import fbm
 from texture_gen.domain.color import Color, Ramp
 from texture_gen.domain.compose import VANILLA_PATTERN_PREFIX, MaterialSpec
 from texture_gen.domain.types import RGBAImage
@@ -35,7 +35,12 @@ def base_color(material: MaterialSpec) -> Color:
 
 
 def material_ramp(material: MaterialSpec) -> Ramp:
-    """The material's shades, dark to light (``build_ramp`` of SPEC-002)."""
+    """The material's shades, dark to light (``build_ramp`` of SPEC-002).
+
+    With one shade it is the color as written: no ramp, so no lightness limits (SPEC-022).
+    """
+    if material.shades == 1:
+        return (Color.from_rgba(*base_color(material).rgba[:3]),)
     return tuple(
         build_ramp(base_color(material), material.shades, material.hue_shift, material.contrast)
     )

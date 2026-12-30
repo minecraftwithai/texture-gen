@@ -24,7 +24,8 @@ Gerador de texturas Minecraft em Python, operado pelo Claude. Arquitetura em `PL
 - `tests/test_architecture.py` protege essas regras. Não o desabilite.
 - Aleatoriedade só via `np.random.Generator` derivado de `spec.seed`. Determinismo é requisito (mesma spec = mesmos bytes).
 - Cor: cálculos em OKLab. Nunca gere preto ou branco puro em ramps/contornos, salvo pedido explícito.
-- Novos geradores, downscalers e regras de validação entram pelo **registry** (decorator), sem alterar código existente.
+- Quem desenha é o Claude, na spec (`compose`, SPEC-022). Não crie geradores procedurais de texturas.
+- Novos downscalers, removedores de fundo e regras de validação entram pelo **registry** (decorator), sem alterar código existente.
 
 ## Estilo de código
 - Python 3.15, `mypy --strict`, Ruff (100 colunas).

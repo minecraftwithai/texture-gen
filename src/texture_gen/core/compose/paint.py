@@ -1,6 +1,7 @@
-"""Paint a ``ComposeSpec``: layers of shapes over a (material, shade) index map, then colors."""
+"""Paint a ``ComposeSpec``: layers over a (material, shade) index map, then colors."""
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import NDArray
@@ -12,12 +13,21 @@ from texture_gen.core.compose.materials import (
     pattern_levels,
     vanilla_texture_of,
 )
-from texture_gen.core.compose.rasterize import Mask, rasterize
+from texture_gen.core.compose.rasterize import Mask, drawing_cells, rasterize
 from texture_gen.core.model.uv import Rect, target_rects
 from texture_gen.core.reference import Clusters
 from texture_gen.domain.color import Color, Palette
-from texture_gen.domain.compose import ComposeSpec, LayerSpec, ref_index
-from texture_gen.domain.model import CubeSpec, ModelSpec
+from texture_gen.domain.compose import (
+    EMPTY_CELL,
+    ComposeSpec,
+    Drawing,
+    Grid,
+    LayerSpec,
+    MaterialSpec,
+    drawing_text,
+    ref_index,
+)
+from texture_gen.domain.model import CubeSpec, ModelSpec, PartFace
 from texture_gen.domain.types import RGBAImage
 from texture_gen.errors import SpecError
 
@@ -27,14 +37,57 @@ NO_MATERIAL = -1
 _THIRD = 1.0 / 3.0
 
 
+@dataclass(frozen=True, eq=False)
+class Stroke:
+    """What a layer paints with one material.
+
+    Attributes:
+        paint: Name of the material (see :func:`paint_materials`); ``None`` erases.
+        pieces: Pixels it covers, one mask per face (or one for the whole canvas).
+    """
+
+    paint: str | None
+    pieces: list[Mask]
+
+
+def _paint_name(paint: Color | str) -> str:
+    """Name of what a legend character paints: a material, or a color's hex string."""
+    return paint.to_hex() if isinstance(paint, Color) else paint
+
+
+def paint_materials(spec: ComposeSpec) -> dict[str, MaterialSpec]:
+    """Everything the layers can paint with: the materials, then each distinct legend color.
+
+    A legend color is a material of one shade, named by its hex string (which can never be the
+    name of a material).
+    """
+    exact = {
+        paint.to_hex(): MaterialSpec(color=paint, shades=1)
+        for paint in spec.legend.values()
+        if isinstance(paint, Color)
+    }
+    return {**spec.materials, **exact}
+
+
 def vanilla_patterns(spec: ComposeSpec) -> list[str]:
     """The vanilla textures the materials draw from, without repeats, in material order."""
     names = (vanilla_texture_of(material) for material in spec.materials.values())
     return list(dict.fromkeys(name for name in names if name is not None))
 
 
+def _group_color(index: int, colors: tuple[Color, ...], user: str) -> Color:
+    if index >= len(colors):
+        groups = "1 group" if len(colors) == 1 else f"{len(colors)} groups"
+        msg = (
+            f"{user} uses 'ref:{index}', but the reference has {groups} "
+            f"(ref:0..ref:{len(colors) - 1}); see analyze_reference"
+        )
+        raise SpecError(msg)
+    return colors[index]
+
+
 def resolve_references(spec: ComposeSpec, colors: tuple[Color, ...]) -> ComposeSpec:
-    """Replace every ``'ref:N'`` material color with color group ``N`` of the reference.
+    """Replace every ``'ref:N'`` of the materials and the legend with color group ``N``.
 
     Raises:
         SpecError: ``N`` is not a group of the reference (the message says how many there are).
@@ -42,21 +95,20 @@ def resolve_references(spec: ComposeSpec, colors: tuple[Color, ...]) -> ComposeS
     materials = dict(spec.materials)
     for name, material in spec.materials.items():
         index = ref_index(material.color)
-        if index is None:
-            continue
-        if index >= len(colors):
-            msg = (
-                f"material {name!r} uses 'ref:{index}', but the reference has {len(colors)} "
-                f"groups (ref:0..ref:{len(colors) - 1}); see analyze_reference"
-            )
-            raise SpecError(msg)
-        materials[name] = material.model_copy(update={"color": colors[index]})
-    return spec.model_copy(update={"materials": materials})
+        if index is not None:
+            color = _group_color(index, colors, f"material {name!r}")
+            materials[name] = material.model_copy(update={"color": color})
+    legend = dict(spec.legend)
+    for key, paint in spec.legend.items():
+        index = ref_index(paint)
+        if index is not None:
+            legend[key] = _group_color(index, colors, f"legend {key!r}")
+    return spec.model_copy(update={"materials": materials, "legend": legend})
 
 
 def compose_palette(spec: ComposeSpec) -> Palette:
-    """The palette of a composed texture: one ramp per material, in material order."""
-    return Palette(ramps=tuple(material_ramp(m) for m in spec.materials.values()))
+    """The palette of a composed texture: a ramp per material, then the legend's exact colors."""
+    return Palette(ramps=tuple(material_ramp(m) for m in paint_materials(spec).values()))
 
 
 def mirrored(mask: Mask, mirror: str) -> Mask:
@@ -158,14 +210,97 @@ def layer_pieces(
     """
     if layer.part is None:
         return [layer_mask(layer, height, width, reference)]
+    return [
+        _placed(layer_mask(layer, rect[3], rect[2], reference), rect, height, width)
+        for rect in _target_faces(layer, model)
+    ]
+
+
+def _target_faces(layer: LayerSpec, model: ModelSpec | None) -> list[Rect]:
+    """Atlas rectangles of the faces a part layer paints.
+
+    Raises:
+        SpecError: No model, or an unknown part or cube.
+    """
     if model is None:
         msg = f"layer paints part {layer.part!r}, but the texture has no model"
         raise SpecError(msg)
+    return [rect for cube in _layer_cubes(layer, model) for rect in target_rects(cube, layer.face)]
+
+
+def _check_grid_fits(grid: Grid, width: int, height: int, where: str) -> None:
+    """A drawing cut by the border is a mistake, not a style: say both sizes.
+
+    Raises:
+        SpecError: Some row or column of the grid is outside.
+    """
+    inside_x = grid.x >= 0 and grid.x + grid.width <= width
+    inside_y = grid.y >= 0 and grid.y + grid.height <= height
+    if not (inside_x and inside_y):
+        msg = (
+            f"the grid is {grid.width}x{grid.height} at ({grid.x}, {grid.y}) and does not fit "
+            f"{where} ({width}x{height}): change its size, x or y"
+        )
+        raise SpecError(msg)
+
+
+def _drawing_strokes(
+    layer: LayerSpec,
+    drawing: Drawing,
+    legend: Mapping[str, str],
+    canvas: tuple[int, int],
+    model: ModelSpec | None,
+) -> list[Stroke]:
+    """One stroke per thing the characters of a drawing paint (or a single erasing one)."""
+    height, width = canvas
+    if layer.part is None:
+        targets: list[Rect] = [(0, 0, width, height)]
+        if isinstance(drawing, Grid):
+            _check_grid_fits(drawing, width, height, "the canvas")
+    else:
+        targets = _target_faces(layer, model)
+        # 'all' has faces of different sizes: the drawing is clipped to each
+        if isinstance(drawing, Grid) and layer.face is not PartFace.ALL:
+            where = f"face '{layer.face}' of part {layer.part!r}"
+            for _, _, w, h in targets:
+                _check_grid_fits(drawing, w, h, where)
+    placed = [(drawing_cells(drawing, rect[3], rect[2], layer.mirror), rect) for rect in targets]
+    if layer.erase:
+        return [Stroke(None, [_placed(c != EMPTY_CELL, r, height, width) for c, r in placed])]
+    chars: dict[str, list[str]] = {}
+    for char in dict.fromkeys("".join(drawing_text(drawing))):
+        if char != EMPTY_CELL:
+            chars.setdefault(legend[char], []).append(char)
     return [
-        _placed(layer_mask(layer, rect[3], rect[2], reference), rect, height, width)
-        for cube in _layer_cubes(layer, model)
-        for rect in target_rects(cube, layer.face)
+        Stroke(name, [_placed(np.isin(c, used), r, height, width) for c, r in placed])
+        for name, used in chars.items()
     ]
+
+
+def layer_strokes(
+    spec: ComposeSpec,
+    layer: LayerSpec,
+    canvas: tuple[int, int],
+    reference: Clusters | None = None,
+    model: ModelSpec | None = None,
+) -> list[Stroke]:
+    """What a layer paints: one stroke for a shape, one per color or material for a drawing.
+
+    Args:
+        spec: The compose spec (its legend must be resolved).
+        layer: The layer.
+        canvas: Canvas ``(height, width)``.
+        reference: Color groups of the reference image (``region`` shapes).
+        model: The entity model ``part`` refers to.
+
+    Raises:
+        SpecError: A grid that does not fit, or what :func:`layer_pieces` raises.
+    """
+    if isinstance(layer.shape, Drawing):
+        legend = {key: _paint_name(paint) for key, paint in spec.legend.items()}
+        return _drawing_strokes(layer, layer.shape, legend, canvas, model)
+    paint = None if layer.erase else layer.material
+    return [Stroke(paint, layer_pieces(layer, *canvas, reference, model))]
 
 
 def _offsets(pieces: list[Mask], shading: str) -> IntMap:
@@ -178,7 +313,7 @@ def _offsets(pieces: list[Mask], shading: str) -> IntMap:
 
 def paint_layers(
     spec: ComposeSpec,
-    masks: list[list[Mask]],
+    strokes: list[list[Stroke]],
     levels: Mapping[str, IntMap],
     shape: tuple[int, int],
 ) -> tuple[IntMap, IntMap]:
@@ -186,23 +321,24 @@ def paint_layers(
 
     Args:
         spec: The compose spec.
-        masks: The pieces of each layer (same order as ``spec.layers``), see
-            :func:`layer_pieces`.
+        strokes: The strokes of each layer (same order as ``spec.layers``), see
+            :func:`layer_strokes`.
         levels: Pattern shade index of each material over the canvas.
         shape: Canvas ``(height, width)``.
 
     Returns:
-        ``(material, shade)`` index maps; material ``NO_MATERIAL`` is transparent.
+        ``(material, shade)`` index maps, with the materials numbered as in
+        :func:`paint_materials`; ``NO_MATERIAL`` is transparent.
 
     Raises:
         SpecError: A layer covers no pixel.
     """
-    names = list(spec.materials)
+    materials = paint_materials(spec)
+    names = list(materials)
     material = np.full(shape, NO_MATERIAL, dtype=np.int16)
     shade = np.zeros(shape, dtype=np.int16)
-    for index, (layer, pieces) in enumerate(zip(spec.layers, masks, strict=True)):
-        mask = np.logical_or.reduce(pieces) if pieces else np.zeros(shape, dtype=bool)
-        if not mask.any():
+    for index, (layer, painted) in enumerate(zip(spec.layers, strokes, strict=True)):
+        if not any(piece.any() for stroke in painted for piece in stroke.pieces):
             where = (
                 f"the faces of part {layer.part!r}"
                 if layer.part is not None
@@ -210,13 +346,15 @@ def paint_layers(
             )
             msg = f"layers[{index}] covers no pixel: its shape is outside {where} or too small"
             raise SpecError(msg)
-        if layer.erase or layer.material is None:
-            material[mask] = NO_MATERIAL
-            continue
-        top = spec.materials[layer.material].shades - 1
-        offsets = _offsets(pieces, layer.shading)
-        material[mask] = names.index(layer.material)
-        shade[mask] = np.clip(levels[layer.material][mask] + offsets[mask], 0, top)
+        for stroke in painted:
+            mask = np.logical_or.reduce(stroke.pieces)
+            if stroke.paint is None:
+                material[mask] = NO_MATERIAL
+                continue
+            top = materials[stroke.paint].shades - 1
+            offsets = _offsets(stroke.pieces, layer.shading)
+            material[mask] = names.index(stroke.paint)
+            shade[mask] = np.clip(levels[stroke.paint][mask] + offsets[mask], 0, top)
     return material, shade
 
 
@@ -234,7 +372,7 @@ def material_levels(
         SpecError: A ``'vanilla:'`` pattern whose texture is missing from ``vanilla``.
     """
     levels: dict[str, IntMap] = {}
-    for name, material in spec.materials.items():
+    for name, material in paint_materials(spec).items():
         texture = vanilla_texture_of(material)
         if texture is not None and texture not in vanilla:
             msg = (
@@ -250,7 +388,7 @@ def material_levels(
 def colorize(spec: ComposeSpec, material: IntMap, shade: IntMap) -> RGBAImage:
     """Turn ``(material, shade)`` maps into an RGBA image (transparent where no material)."""
     out = np.zeros((*material.shape, 4), dtype=np.uint8)
-    for index, mat in enumerate(spec.materials.values()):
+    for index, mat in enumerate(paint_materials(spec).values()):
         ramp = np.array([color.rgba for color in material_ramp(mat)], dtype=np.uint8)
         where = material == index
         out[where] = ramp[shade[where]]
@@ -269,8 +407,26 @@ def compose_maps(  # noqa: PLR0913  (keyword-only inputs: seed and the loaded da
 ) -> tuple[IntMap, IntMap]:
     """The ``(material, shade)`` index maps of ``spec`` (see :func:`compose`)."""
     levels = material_levels(spec, height, width, seed=seed, vanilla=vanilla)
-    masks = [layer_pieces(layer, height, width, reference, model) for layer in spec.layers]
-    return paint_layers(spec, masks, levels, (height, width))
+    strokes = [
+        _layer_strokes_at(index, spec, (height, width), reference, model)
+        for index in range(len(spec.layers))
+    ]
+    return paint_layers(spec, strokes, levels, (height, width))
+
+
+def _layer_strokes_at(
+    index: int,
+    spec: ComposeSpec,
+    canvas: tuple[int, int],
+    reference: Clusters | None,
+    model: ModelSpec | None,
+) -> list[Stroke]:
+    """:func:`layer_strokes` of ``spec.layers[index]``, naming the layer in the errors."""
+    try:
+        return layer_strokes(spec, spec.layers[index], canvas, reference, model)
+    except SpecError as exc:
+        msg = f"layers[{index}]: {exc}"
+        raise SpecError(msg) from exc
 
 
 def compose(  # noqa: PLR0913  (keyword-only inputs: seed and the loaded data)
@@ -297,11 +453,11 @@ def compose(  # noqa: PLR0913  (keyword-only inputs: seed and the loaded data)
             atlas.
 
     Returns:
-        The RGBA texture: every visible color is a shade of a material ramp.
+        The RGBA texture: every visible color is a shade of a material ramp or a legend color.
 
     Raises:
-        SpecError: A layer covers no pixel, a vanilla pattern texture is missing, or a part or
-            cube does not exist.
+        SpecError: A layer covers no pixel, a grid does not fit, a vanilla pattern texture is
+            missing, or a part or cube does not exist.
     """
     material, shade = compose_maps(
         spec, height, width, seed=seed, vanilla=vanilla, reference=reference, model=model
@@ -311,7 +467,7 @@ def compose(  # noqa: PLR0913  (keyword-only inputs: seed and the loaded data)
 
 def emissive_layer(spec: ComposeSpec, material: IntMap, img: RGBAImage) -> RGBAImage | None:
     """The pixels of ``img`` painted with ``emissive`` materials (``None`` if there are none)."""
-    glowing = [i for i, mat in enumerate(spec.materials.values()) if mat.emissive]
+    glowing = [i for i, mat in enumerate(paint_materials(spec).values()) if mat.emissive]
     if not glowing:
         return None
     out = np.zeros_like(img)

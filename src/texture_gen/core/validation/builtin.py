@@ -59,7 +59,9 @@ def orphans(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> list[Is
         Severity.WARNING,
         "ORPHANS",
         f"{count} orphan pixels (no neighbor of the same color, diagonals included)",
-        "Enable post.remove_orphans",
+        "Fine for a sparkle or an eye; if they are mistakes, fix them in the grid"
+        if ctx.drawn
+        else "Enable post.remove_orphans",
     )
 
 
@@ -97,12 +99,11 @@ def not_seamless(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> li
     score = metrics.tiling_score
     if not ctx.expect_seamless or score is None or score >= t.SEAMLESS_MIN:
         return []
-    return _issue(
-        Severity.ERROR,
-        "NOT_SEAMLESS",
-        f"tiling_score {score:.3f} is below {t.SEAMLESS_MIN}: the seams show when tiled",
-        "Set post.tiling='seamless'",
-    )
+    message = f"tiling_score {score:.3f} is below {t.SEAMLESS_MIN}: the seams show when tiled"
+    if ctx.drawn:
+        hint = "Fine for a framed block; else make the border pixels continue on the opposite side"
+        return _issue(Severity.WARNING, "NOT_SEAMLESS", message, hint)
+    return _issue(Severity.ERROR, "NOT_SEAMLESS", message, "Set post.tiling='seamless'")
 
 
 @register_rule("FRAGMENTED", ITEM)

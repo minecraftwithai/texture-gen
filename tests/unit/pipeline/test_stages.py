@@ -12,7 +12,6 @@ from texture_gen.errors import GenerationError, SpecError
 from texture_gen.pipeline import Pipeline, resolve_spec, start_context
 from texture_gen.pipeline.stages import (
     Downscale,
-    Generate,
     LoadReference,
     PostProcess,
     Preprocess,
@@ -24,7 +23,7 @@ from texture_gen.pipeline.stages import (
 @pytest.mark.parametrize(
     ("stage", "message"),
     [
-        (Generate(), "'resolve_palette' must run before"),
+        (PostProcess(), "'resolve_palette' must run before"),
         (Validate(), "there is no texture yet"),
     ],
 )

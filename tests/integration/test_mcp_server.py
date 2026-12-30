@@ -15,6 +15,7 @@ from mcp.types import CallToolResult, ImageContent, TextContent
 from PIL import Image
 
 from fixtures.images import synthetic_sword
+from helpers.specs import block_compose
 from texture_gen.adapters.mcp.paths import PathPolicy
 from texture_gen.adapters.mcp.server import build_server
 from texture_gen.application import TextureService
@@ -23,7 +24,6 @@ pytestmark = pytest.mark.anyio
 
 TOOLS = {
     "get_spec_schema",
-    "list_generators",
     "list_palettes",
     "generate_texture",
     "convert_image",
@@ -34,15 +34,15 @@ TOOLS = {
     "download_minecraft",
     "analyze_reference",
     "list_models",
+    "get_drawing_guide",
 }
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 ORE: dict[str, Any] = {
     "name": "cyan_ore",
     "kind": "block",
-    "mode": "describe",
+    "mode": "compose",
     "seed": 42,
-    "palette": {"preset": "vanilla_stone", "accents": [{"base": "#3fd4c8"}]},
-    "faces": {"all": {"generator": "ore"}},
+    "compose": block_compose(),
 }
 
 
@@ -151,10 +151,10 @@ async def test_convert_patch_and_validate(server: MCPServer, sword: Path) -> Non
 async def test_catalog_tools(server: MCPServer) -> None:
     async with Client(server) as client:
         schema = json.loads(_text(await client.call_tool("get_spec_schema", {})))
-        generators = json.loads(_text(await client.call_tool("list_generators", {})))
+        guide = _text(await client.call_tool("get_drawing_guide", {}))
         palettes = json.loads(_text(await client.call_tool("list_palettes", {})))
     assert "name" in schema["properties"]
-    assert {"stone", "ore"} <= {g["name"] for g in generators["generators"]}
+    assert guide.startswith("# Drawing guide")
     assert "vanilla_stone" in {p["name"] for p in palettes["palettes"]}
 
 
@@ -162,19 +162,20 @@ async def test_catalog_tools(server: MCPServer) -> None:
 
 
 async def test_invalid_spec_names_the_field(server: MCPServer) -> None:
-    spec = {key: value for key, value in ORE.items() if key != "faces"}
+    spec = {key: value for key, value in ORE.items() if key != "compose"}
     async with Client(server) as client:
         result = await client.call_tool("generate_texture", {"spec": spec})
     assert result.is_error
-    assert "faces" in _text(result)
+    assert "compose" in _text(result)
 
 
 async def test_domain_errors_reach_the_model(server: MCPServer) -> None:
-    spec = {**ORE, "faces": {"all": {"generator": "lava"}}}
+    grid = {"shape": {"type": "grid", "rows": ["k" * 17]}}
+    spec = {**ORE, "compose": {"legend": {"k": "#102030"}, "layers": [grid]}}
     async with Client(server) as client:
         result = await client.call_tool("generate_texture", {"spec": spec})
     assert result.is_error
-    assert "unknown generator 'lava'" in _text(result)
+    assert "layers[0]: the grid is 17x1" in _text(result)
     assert "Traceback" not in _text(result)
 
 

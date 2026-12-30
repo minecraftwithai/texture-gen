@@ -2,8 +2,9 @@
 
 Gerador de texturas no estilo **Minecraft (Java Edition)**, feito para ser operado pelo **Claude**.
 
-- **Modo descrição:** você descreve ("minério ciano em pedra") e o Claude escreve uma especificação, que geradores procedurais transformam em textura.
-- **Modo referência:** você gera uma imagem em outra IA e a ferramenta a converte numa textura 16×16 com paleta, contorno e luz no estilo do jogo.
+- **Desenho livre (`compose`):** você descreve ("espada de obsidiana com cabo dourado") ou manda uma imagem, e o Claude desenha pixel a pixel numa grade de texto. Vale para itens, blocos (com faces diferentes) e mobs.
+- **Base vanilla (`vanilla`):** variantes de texturas do seu Minecraft, trocando as cores.
+- **Conversão (`reference`):** uma imagem pronta vira textura 16×16 com paleta, contorno e luz no estilo do jogo.
 - **Ciclo de revisão:** toda geração produz uma folha de prévia (ampliada, repetida 3×3, cubo isométrico, slot de inventário) que o Claude analisa para ajustar o resultado.
 - **Pronto para o mod:** exporta PNG + modelos JSON + blockstate + `lang` na estrutura `assets/<modid>/`.
 
@@ -93,11 +94,7 @@ Dica: o VS Code abre a pasta do WSL com `code .` (extensão *WSL*), e o Explorer
 uv run texgen --version
 ```
 
-```bash
-uv run texgen generate examples/stone.json
-```
-
-A textura e a prévia ficam em `out/stone/`.
+A geração de texturas é feita pelo servidor MCP (abaixo); os comandos da CLI chegam com a SPEC-012.
 
 ### Extra opcional: remoção de fundo com IA
 
@@ -175,7 +172,8 @@ Tools do servidor:
 | Tool | O que faz |
 |---|---|
 | `get_spec_schema` | JSON Schema da `TextureSpec` |
-| `list_generators` / `list_palettes` | geradores (parâmetros e exemplo) e presets de paleta |
+| `get_drawing_guide` | guia de desenho: regras de arte e exemplos completos em grade |
+| `list_palettes` | presets de paleta |
 | `generate_texture` | gera a partir de uma spec; devolve o resumo do report **e a prévia (PNG)** |
 | `convert_image` | atalho: imagem de referência → textura, com paleta extraída |
 | `patch_texture` | edita pixels de uma textura e refaz o report e a prévia |
@@ -184,8 +182,29 @@ Tools do servidor:
 | `get_vanilla_texture` | mostra uma textura vanilla: cores (para recolorir) e prévia |
 | `download_minecraft` | baixa o client oficial da Mojang para um cache local (o Claude pergunta antes) |
 
-**Base vanilla (padrão para conteúdo de mod).** Para o bloco parecer parte do jogo, o Claude parte da textura vanilla
-mais próxima e troca só as cores (`mode: "vanilla"`). Exemplo, minério de rubi:
+**Desenho livre (para o que não existe no jogo).** Cada caractere da grade é um pixel, na cor exata da legenda; `.` não
+pinta. O Claude olha a prévia e corrige as linhas. Exemplo, uma gema:
+
+```json
+{"name": "ruby", "kind": "item", "mode": "compose",
+ "compose": {
+   "legend": {"k": "#4a0f1c", "d": "#8a1c30", "b": "#b3283a", "l": "#e0586a", "w": "#ffc4c4"},
+   "layers": [{"shape": {"type": "grid", "x": 4, "y": 4, "rows": [
+     "..kkkk..", ".klwlbk.", "klwlbbdk", "kllbbbdk", "klbbbddk", "kbbbdddk", ".kbdddk.", "..kkkk.."]}}]}}
+```
+
+Para lâminas, cabos e hastes, a forma `band` leva um corte escrito pelo Claude ao longo de um eixo. Com
+`"compare_with": "item/netherite_sword"`, a prévia mostra o resultado ao lado da textura do jogo.
+
+Com `"in_hand": "handheld"` (ferramentas, armas e cajados) ou `"generated"` (os demais itens), a prévia mostra também o
+item na mão, em 1ª pessoa e na visão dos outros jogadores. O jogo usa a mesma textura nos dois casos.
+Para um cajado ou uma lança, `in_hand` aceita também uma pose própria (`rotation`, `translation` e `scale`), com os mesmos
+números do `display` do modelo do mod.
+
+As correções feitas com `patch_texture` ficam no `.spec.json` (campo `edits`) e voltam ao gerar de novo.
+
+**Base vanilla (para variantes).** Quando o pedido é uma versão de algo que já existe, o Claude parte da textura do jogo
+e troca só as cores (`mode: "vanilla"`). Exemplo, minério de rubi:
 
 ```json
 {"name": "ruby_ore", "kind": "block", "mode": "vanilla",

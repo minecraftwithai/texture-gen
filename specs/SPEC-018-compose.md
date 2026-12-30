@@ -136,8 +136,8 @@ integração (service e MCP) e golden.
   - `core/compose/` (`rasterize.py`, `materials.py`, `paint.py`); etapa `Compose` e pipeline `compose`; a paleta
     resolvida são as rampas dos materiais. `ComposeSpec.version` fixa a versão dos padrões `vanilla:` (o service a
     preenche, como no modo vanilla).
-  - O rng de cada material vem de `(seed, crc32(nome))`, não da posição: o `.spec.json` ordena as chaves e a ordem dos
-    materiais muda ao recarregar.
+  - O rng de cada material vem de `(seed, crc32(nome))`, não da posição: na época o `.spec.json` ordenava as chaves
+    e a ordem dos materiais mudava ao recarregar. Desde a SPEC-022 ele preserva a ordem escrita.
   - O ruído (`noise`) também é normalizado pelos percentis 2–98; sem isso o fBm fica perto de 0.5 e o material sai
     quase liso.
   - Visto na revisão dos goldens: com `hue_shift` 0.08 o tom claro de vermelhos puxa para laranja. O padrão continua

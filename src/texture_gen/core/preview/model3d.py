@@ -128,10 +128,26 @@ def render_model(
     Returns:
         An RGBA image, transparent around the model; the same inputs give the same pixels.
     """
-    density = math.ceil(scale * 1.5) + 1
+    return draw_points(*model_samples(atlas, model, sample_density(scale)), yaw, pitch, scale)
+
+
+def sample_density(scale: float) -> int:
+    """Samples per model unit that leave no holes at ``scale`` screen pixels per unit."""
+    return math.ceil(scale * 1.5) + 1
+
+
+def model_samples(
+    atlas: RGBAImage, model: ModelSpec, density: int
+) -> tuple[Points, NDArray[np.uint8]]:
+    """Points and lit colors of every visible texel sample of ``model``."""
     samples = [_part_samples(atlas, part, density) for part in model.parts]
-    pts = np.concatenate([p for p, _ in samples])
-    colors = np.concatenate([c for _, c in samples])
+    return np.concatenate([p for p, _ in samples]), np.concatenate([c for _, c in samples])
+
+
+def draw_points(
+    pts: Points, colors: NDArray[np.uint8], yaw: float, pitch: float, scale: int
+) -> RGBAImage:
+    """Turn colored points and draw them in orthographic projection (see :func:`render_model`)."""
     if len(pts) == 0:
         return np.zeros((1, 1, 4), dtype=np.uint8)
     yr, pr = math.radians(yaw), math.radians(pitch)
@@ -145,14 +161,25 @@ def render_model(
     cols = np.floor(screen_x - left).astype(np.int64)
     rows = np.floor(screen_y - top).astype(np.int64)
     width, height = int(cols.max()) + 1 + _MARGIN, int(rows.max()) + 1 + _MARGIN
+    out = np.zeros((height, width, 4), dtype=np.uint8)
+    paint_nearest(out, rows, cols, depth, colors)
+    return out
+
+
+def paint_nearest(
+    out: RGBAImage,
+    rows: NDArray[np.int64],
+    cols: NDArray[np.int64],
+    depth: Points,
+    colors: NDArray[np.uint8],
+) -> None:
+    """Paint each point on ``out`` (in place); the smallest ``depth`` wins each pixel."""
     order = np.lexsort((np.arange(len(depth)), depth))
-    flat = rows[order] * width + cols[order]
+    flat = rows[order] * out.shape[1] + cols[order]
     _, first = np.unique(flat, return_index=True)
     chosen = order[first]
-    out = np.zeros((height, width, 4), dtype=np.uint8)
     out[rows[chosen], cols[chosen], :3] = colors[chosen]
     out[rows[chosen], cols[chosen], 3] = 255
-    return out
 
 
 def model_scale(model: ModelSpec, target: int = VIEW_HEIGHT) -> int:

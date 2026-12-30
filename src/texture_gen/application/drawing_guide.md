@@ -1,0 +1,266 @@
+# Drawing guide
+
+You are the artist: the texture is what you write in the grid, one character per pixel. The tool
+only paints it, checks it and shows it. Never describe a drawing and hope: draw, look, correct.
+
+## 1. Before drawing
+
+Write down for yourself, from the user's words and images:
+
+| Decide | How |
+|---|---|
+| **What makes it recognizable** | 2 or 3 features that must be readable in 16 pixels (a curved blade, a gold guard, a glowing crack). Everything else is optional. |
+| **Palette** | 2 to 4 tones per material, 6 to 12 colors in total. Colors the user names are used exactly. |
+| **View** | Items: flat, tools on the diagonal from the bottom left (handle) to the top right (head). Blocks: straight on. |
+| **Size** | 16 is the game's size: prefer it. Use 32 when the features do not fit (a wide engraved blade, an ornate guard): a blurred 16 is worse than a clear 32. |
+| **Neighbors** | Which game texture sits next to it? Look at 1 or 2 with `get_vanilla_texture` for density, contrast and size. Take the style and the colors of the material (obsidian, blaze rod), never copy the drawing. |
+
+The description decides *what* it is; an image decides *how it looks*. With an image, call
+`analyze_reference` for its colors and use them in the legend (`ref:N`), and **measure it**: how much
+of the length is blade, guard and handle, how wide is each one compared to the length. Turn those
+shares into pixels before drawing. From the corner (0, 31) to (31, 0) there are 32 steps: a handle
+of 30% takes 10 of them.
+Ask the user only about what changes the drawing and cannot be guessed.
+
+## 2. Drawing, in this order
+
+1. **Silhouette.** Fill the outline with one color. If the shape alone does not say what it is,
+   details will not save it. An item fills about 12 to 16 pixels of its longer side.
+2. **Volume.** Light comes from the **top left**: lighter tones on the top and left of every form,
+   darker on the bottom and right. Shade the form, not the border: bands parallel to the outline
+   look flat.
+3. **Details.** The features from step 1, a highlight of 1 to 3 pixels, a crack, a rivet.
+4. **Edges.** Items have an edge 1 px wide in tones of the material next to it, and it is **not the
+   same all around**: a middle or light tone on the top left, the darkest one on the bottom right.
+   A uniform dark outline looks like a sticker. Blocks: no outline around the canvas.
+
+## 3. Rules that make it look like Minecraft
+
+- **Ramps shift hue**: shadows a little toward blue or purple, lights toward yellow. Do not only
+  darken.
+- **Contrast between tones is clear.** Two tones you can hardly tell apart are one tone.
+- **Clusters, not noise.** Pixels of a tone form groups of 2 to 6. Single pixels only for a
+  sparkle or an eye. A checkerboard is always wrong.
+- **Clean diagonals**: steps of the same length (1-1-1, 2-2-2), not 1-3-1.
+- **Blocks tile.** Column 15 touches column 0 and row 15 touches row 0. Forms cut by one border
+  continue on the opposite one. Spread the details: one strong mark repeats as an ugly pattern.
+- **Irregular nature, regular craft**: ores, dirt and leaves vary in size and place; bricks,
+  planks and machines line up.
+- 32 and 64 px allow more detail, with the same rules: bigger clusters, not more noise.
+
+## 4. Writing the grid
+
+- Every row has the same number of characters (16 for a full face). Count them. A wrong width or
+  an unknown character is an error that says where.
+- `.` paints nothing: transparent in items, the layer below in blocks and mobs.
+- Pick letters you can remember: `k` outline, `w` highlight, one letter per tone.
+- The drawing comes out exactly as written. Outline, seam blending and orphan removal are off
+  unless you ask for them in `post`.
+- A legend character can name a material, to use the drawing of a game texture inside the grid.
+- Symmetric things: draw the left half and set `"mirror": "x"` on the layer.
+- Small change: `patch_texture` (it stays in the saved spec). Larger change: edit the rows and
+  generate again; a new spec without `edits` drops the patches.
+
+### Long and slanted things: `band`
+
+A blade, handle, rod or beam is one cross-section carried along an axis. Counting it by hand on a
+diagonal goes wrong; a `band` layer does the counting and you still choose every color:
+
+- `sections`: what one **column** reads from top to bottom, light side first. `"plwlkdddkpmdk"` is
+  edge, bevel, groove, recessed panel, groove, bevel, dark edge. For a nearly vertical axis it is
+  one row, left to right.
+- Several sections are used in turn, one per pixel of advance from `start`: bands of a handle,
+  engravings, glints on the edge. Keep a change for 2 or 3 sections, or it becomes noise.
+- `tip`: length of the point at `end`. The edges follow it, like a real bevel.
+
+Put a `grid` on top for what is not regular: guard, gem, chips, pommel.
+
+## 5. Looking at the preview (every time)
+
+- Set `"compare_with": "item/netherite_sword"` (or the closest game texture, `block/...` for a
+  block): the preview shows both side by side, large and at inventory size. Does yours belong in the
+  same game? Compare contrast, how dark the edges are, how busy it is.
+
+- Tool, weapon or staff: set `"in_hand": "handheld"` (other items: `"generated"`). The preview adds
+  the player's own view and what other players see. The game holds the item by the bottom left of
+  the texture: is there enough handle below the hand's position, and does the shape read from the
+  side? The same texture is used there; the item's model in the mod must have the parent
+  `item/handheld` (or `item/generated`).
+- A staff or spear looks short in the default pose, which is made for swords. Do not redraw it: give
+  `in_hand` an object with `thirdperson` and `firstperson` (`rotation`, `translation`, `scale`).
+  A larger `scale` shows more handle behind the hand; `translation` y slides the item along the
+  hand, forward when it grows; `rotation` z leans it. The same numbers go in the item's model, in
+  `display`, as `thirdperson_righthand` and `firstperson_righthand` (`scale` three times).
+- A longer handle, with everything else the same size, does not fit in a texture that already goes
+  from corner to corner. Do as the game's spears: a second texture for the hand,
+  `<name>_in_hand` with `size` 32, the same pixels plus the extra handle, and twice the `scale`.
+  The inventory keeps the 16×16 one; `items/<name>.json` picks the texture by `display_context`.
+
+- At the real size (SLOT, TILE 3×3, CUBE or the 3D views), is it obvious what it is?
+- Is every feature the user asked for there, in the color they asked for?
+- Is the light on the top left everywhere?
+- Block: does the 3×3 show lines at the seams, or one mark repeating?
+- Report issues are advice for a drawing: `ORPHANS` is fine for a sparkle, `NOT_SEAMLESS` for a
+  framed block. Fix them when they are mistakes.
+
+Correct and generate again while you see something wrong. Then show the user the preview and say
+what you decided (palette, features), so the next request can keep the same style.
+
+## 6. Examples
+
+### Item: obsidian sword with a gold hilt
+
+```json
+{
+  "name": "obsidian_sword", "kind": "item", "mode": "compose",
+  "compose": {
+    "legend": {
+      "k": "#150f22", "m": "#33254d", "l": "#5a4480", "w": "#a58fd0",
+      "n": "#7a4a12", "o": "#c9871f", "y": "#f2c440", "s": "#5b3a1e", "t": "#8a5c30"
+    },
+    "layers": [{"shape": {"type": "grid", "rows": [
+      ".............kkk",
+      "............klwk",
+      "...........klwmk",
+      "..........klwmk.",
+      ".........klwmk..",
+      "........klwmk...",
+      "..nn...klmmk....",
+      "..nyn.klwmk.....",
+      "...nynlwmk......",
+      "...noywmk.......",
+      "....noyn........",
+      "...stnoyn.......",
+      "..stn.noyn......",
+      ".nysn..nnn......",
+      "noyn............",
+      ".nn............."
+    ]}}]
+  }
+}
+```
+
+### Block: ruby ore over the game's stone
+
+The stone comes from the game (a material); the gems are drawn, with a dark `o` shadow that sets
+them into the rock. Without the game installed, draw the stone too, with 3 or 4 grays.
+
+```json
+{
+  "name": "ruby_ore", "kind": "block", "mode": "compose",
+  "compose": {
+    "materials": {
+      "stone": {"color": "#7d7d7d", "hue_shift": 0.0, "pattern": "vanilla:block/stone"}
+    },
+    "legend": {
+      "o": "#4f4a4c", "d": "#7a1226", "r": "#b3283a", "l": "#e0586a", "w": "#ffc4c4"
+    },
+    "layers": [
+      {"material": "stone"},
+      {"shape": {"type": "grid", "rows": [
+        "................",
+        "...llr..........",
+        "..lwlrd....ll...",
+        "..lrrrdo..lwrd..",
+        "..rrddoo..lrrdo.",
+        "...ddoo...rddoo.",
+        "....oo.....oo...",
+        ".....ll.........",
+        "....lwrd....lr..",
+        "....lrrdo..lwrd.",
+        "....rddoo..rddo.",
+        ".....ooo....oo..",
+        ".lr.....lll.....",
+        "lwrd...lwrrd....",
+        "rrddo..rrrddo...",
+        ".ooo....oooo...."
+      ]}}
+    ]
+  }
+}
+```
+
+A block whose faces differ (grass, a log, a furnace) uses `"faces": {"top": [...], "side": [...],
+"bottom": [...]}` in place of `layers`, with the same legend. Draw the edge where two faces meet
+so that it continues: the grass of `top` hangs over the first rows of `side`.
+
+### Item in 32×32: greatsword from a photo, with bands and a grid
+
+Measured on the photo: about 60% blade, a short wide guard, a thin handle. The colors come from the
+game's obsidian and blaze rod, plus three lighter tones for the edge. With the game installed, add
+`"compare_with": "item/netherite_sword"`.
+
+```json
+{
+  "name": "obsidian_greatsword", "kind": "item", "size": 32, "mode": "compose",
+  "compose": {
+    "legend": {
+      "k": "#06030b", "d": "#100c1c", "m": "#271e3d", "p": "#3b2754",
+      "l": "#5a4478", "w": "#8a76a8", "h": "#c4b6d8",
+      "1": "#953300", "2": "#bf5a00", "3": "#b36b19", "4": "#d8ae26",
+      "5": "#ffc100", "6": "#fff32d", "7": "#fff87e"
+    },
+    "layers": [
+      {"shape": {"type": "band", "start": [0, 31], "end": [9, 22],
+        "sections": ["34421", "36621", "37722", "35521"]}},
+      {"shape": {"type": "band", "start": [0, 31], "end": [1, 30], "sections": ["lwpmmkk"]}},
+      {"shape": {"type": "band", "start": [11, 20], "end": [30, 1], "tip": 6, "sections": [
+        "plwlkdddkpmdk", "plhlkmpdklpdk", "plhlkmmdklpdk", "plwlkddmkpmdk",
+        "plwlkdmmkpmdk", "pllpkdddkpmdk", "pllpkmddkpmdk"
+      ]}},
+      {"shape": {"type": "grid", "x": 6, "y": 13, "rows": [
+        "..........hw.",
+        ".........hkkl",
+        "lllll....wkkl",
+        "lwdpplll..llk",
+        "lwwdppppl....",
+        ".lwwdpppmm...",
+        ".lmwldpmmk...",
+        ".lpmlldmmk...",
+        ".lppmlldmmm..",
+        "..lpmdlpdmk..",
+        "...mmmdppdk..",
+        "....mkkkppk..",
+        "........mkk.."
+      ]}}
+    ]
+  }
+}
+```
+
+### Mob: a face drawn on the creeper model
+
+Cover every part with a material first, then draw each face in its own coordinates (sizes in
+`list_models`). `glow` is an exact color that also goes to the layer that shines in the dark.
+
+```json
+{
+  "name": "moss_creeper", "kind": "entity", "mode": "compose",
+  "compose": {
+    "model": "creeper",
+    "materials": {
+      "moss": {"color": "#5f7f3a", "hue_shift": 0.03, "pattern": "noise"},
+      "glow": {"color": "#ffe27a", "shades": 1, "emissive": true}
+    },
+    "legend": {"k": "#1c2614", "d": "#3c5226", "g": "glow"},
+    "layers": [
+      {"part": "head", "material": "moss"},
+      {"part": "body", "material": "moss"},
+      {"part": "right_hind_leg", "material": "moss"},
+      {"part": "left_hind_leg", "material": "moss"},
+      {"part": "right_front_leg", "material": "moss"},
+      {"part": "left_front_leg", "material": "moss"},
+      {"part": "head", "face": "front", "shape": {"type": "grid", "rows": [
+        "........",
+        ".dd..dd.",
+        ".kk..kk.",
+        ".kg..gk.",
+        "...kk...",
+        "..kkkk..",
+        "..kkkk..",
+        "..k..k.."
+      ]}}
+    ]
+  }
+}
+```

@@ -1,20 +1,11 @@
-"""What the tool offers, as served to Claude: generators and palette presets (SPEC-011)."""
+"""What the tool offers, as served to Claude: the palette presets (SPEC-011)."""
 
-from typing import Annotated, Any
+from typing import Annotated
 
 from pydantic import Field
 
 from texture_gen.domain.base import DomainModel
 from texture_gen.domain.color import Ramp
-
-
-class GeneratorInfo(DomainModel):
-    """What Claude needs to use a generator (served by the ``list_generators`` tool)."""
-
-    name: str = Field(description="Registered name, used in 'faces.<face>.generator'.")
-    description: str = Field(description="First line of the generator docstring.")
-    params_schema: dict[str, Any] = Field(description="JSON Schema of the parameters.")
-    example: dict[str, Any] = Field(description="Valid example parameters.")
 
 
 class PaletteInfo(DomainModel):

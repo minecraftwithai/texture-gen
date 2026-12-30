@@ -58,8 +58,8 @@ def test_vanilla_is_refused_in_other_modes() -> None:
     data = {
         "name": "stone",
         "kind": "block",
-        "mode": "describe",
-        "faces": {"all": {"generator": "stone"}},
+        "mode": "reference",
+        "reference": {"path": "refs/stone.png"},
         "vanilla": RUBY_ORE["vanilla"],
     }
     with pytest.raises(ValidationError, match="'vanilla' is only used with mode='vanilla'"):

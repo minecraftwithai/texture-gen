@@ -64,14 +64,14 @@ def reference_distance(img: RGBAImage, colors: Sequence[Color]) -> float
 - `kind='block'` mantém a imagem inteira (sem recorte de sujeito), como no modo `reference`.
 
 ## Critérios de aceite
-- [ ] CA1 `cluster_colors` numera por área, é determinístico e marca o fundo como −1.
-- [ ] CA2 `analyze_reference` devolve os grupos e grava a prévia; a ferramenta MCP faz o mesmo.
-- [ ] CA3 `ref:N` vira a cor do grupo N; erros acionáveis sem `reference` ou com N fora do intervalo.
-- [ ] CA4 `region` reproduz a forma da imagem: numa imagem sintética (círculo vermelho sobre fundo azul), a região do
+- [x] CA1 `cluster_colors` numera por área, é determinístico e marca o fundo como −1.
+- [x] CA2 `analyze_reference` devolve os grupos e grava a prévia; a ferramenta MCP faz o mesmo.
+- [x] CA3 `ref:N` vira a cor do grupo N; erros acionáveis sem `reference` ou com N fora do intervalo.
+- [x] CA4 `region` reproduz a forma da imagem: numa imagem sintética (círculo vermelho sobre fundo azul), a região do
   vermelho tem IoU ≥ 0.9 com o círculo reduzido.
-- [ ] CA5 Prévia com a linha `REFERENCE | RESULT`; report com `reference_distance` (e `silhouette_iou` em item).
-- [ ] CA6 `OFF_REFERENCE_COLORS` aparece quando as cores fogem da imagem e some quando usam `ref:N`.
-- [ ] CA7 Determinismo da spec com referência (mesmos bytes).
+- [x] CA5 Prévia com a linha `REFERENCE | RESULT`; report com `reference_distance` (e `silhouette_iou` em item).
+- [x] CA6 `OFF_REFERENCE_COLORS` aparece quando as cores fogem da imagem e some quando usam `ref:N`.
+- [x] CA7 Determinismo da spec com referência (mesmos bytes).
 
 ## Testes
 Unit (clustering, encaixe, distância, domínio), pipeline, integração (service e MCP) e golden da prévia da análise.

@@ -2,22 +2,26 @@
 
 Cross-field rules are field validators on the dependent field, so errors point at it
 (e.g. ``loc=('reference',)``). Fields are validated in declaration order, so ``kind`` and
-``mode`` are already in ``info.data`` when ``reference``, ``faces`` and ``shape`` are checked.
+``mode`` are already in ``info.data`` when ``reference``, ``vanilla`` and ``compose`` are checked.
 """
 
 from pathlib import Path
-from typing import Any, Literal, Self
+from typing import Any, Literal
 
 from pydantic import Field, ValidationInfo, field_validator, model_validator
 
 from texture_gen.domain.base import DomainModel
 from texture_gen.domain.color import SNAKE_CASE, Color, PaletteSpec
 from texture_gen.domain.compose import ComposeSpec
+from texture_gen.domain.hand import HandPose, HeldParent
+from texture_gen.domain.patch import PixelEdit
 from texture_gen.domain.types import Face, LightDirection, Mode, TextureKind
 from texture_gen.domain.vanilla import ENTITY_PREFIX, VanillaSpec
 
 MODID_PATTERN = r"^[a-z0-9_.-]+$"
-_FACE_COVERAGE = frozenset({Face.TOP, Face.SIDE})
+COMPARE_PATTERN = r"^(block|item)/[a-z0-9_]+(/[a-z0-9_]+)*$"
+_REMOVED_MODE = "describe"
+_REMOVED_FIELDS = ("faces", "shape")
 
 
 def _check_entity_prefix(field: str, texture: str, kind: TextureKind) -> None:
@@ -80,53 +84,15 @@ class DownscaleSpec(DomainModel):
     )
 
 
-class FaceSpec(DomainModel):
-    """Procedural generator for one block face."""
-
-    generator: str = Field(
-        pattern=SNAKE_CASE,
-        description="Generator name, e.g. 'stone' or 'ore'. List them with the generators tool.",
-    )
-    params: dict[str, Any] = Field(
-        default_factory=dict,
-        description="Generator parameters. Omitted ones use the generator defaults.",
-    )
-
-
-class ShapeSpec(DomainModel):
-    """Item shape (mode='describe'): a template with parameters, or free layers."""
-
-    template: str | None = Field(
-        default=None,
-        pattern=SNAKE_CASE,
-        description="Shape template, e.g. 'sword', 'pickaxe', 'ingot', 'gem'.",
-    )
-    params: dict[str, Any] = Field(
-        default_factory=dict,
-        description="Template parameters and overrides, e.g. materials. Only with 'template'.",
-    )
-    layers: tuple[dict[str, Any], ...] = Field(
-        default=(),
-        description="Free layers (primitive, material, shading, z), used instead of 'template'.",
-    )
-
-    @model_validator(mode="after")
-    def _template_xor_layers(self) -> Self:
-        if (self.template is None) == (not self.layers):
-            msg = "set exactly one of 'template' (e.g. 'sword') or 'layers'"
-            raise ValueError(msg)
-        if self.params and self.template is None:
-            msg = "'params' only applies to 'template'; put the values in each layer instead"
-            raise ValueError(msg)
-        return self
-
-
 class PostSpec(DomainModel):
     """Post-processing that gives the texture the Minecraft look."""
 
     tiling: Literal["auto", "none", "seamless"] = Field(
         default="auto",
-        description="Make the texture tile without seams. 'auto': seamless for blocks only.",
+        description=(
+            "Make the texture tile without seams. 'auto': seamless for blocks only, and off when "
+            "the texture is drawn with 'grid' or 'band' layers (it stays as written)."
+        ),
     )
     light_direction: LightDirection = Field(
         default=LightDirection.TOP_LEFT, description="Light direction for shading."
@@ -141,7 +107,8 @@ class PostSpec(DomainModel):
         default="auto",
         description=(
             "Item outline. 'darken_base': darkest shade of the inner neighbor; 'single': "
-            "'outline_color'. 'auto': 'darken_base' for items, 'none' for blocks."
+            "'outline_color'. 'auto': 'darken_base' for items; 'none' for blocks and for "
+            "textures drawn with 'grid' or 'band' layers."
         ),
     )
     outline_color: Color | None = Field(
@@ -149,8 +116,12 @@ class PostSpec(DomainModel):
         validate_default=True,
         description="Outline color, required when outline='single'. Avoid pure black.",
     )
-    remove_orphans: bool = Field(
-        default=True, description="Recolor isolated pixels to match their neighbors."
+    remove_orphans: bool | Literal["auto"] = Field(
+        default="auto",
+        description=(
+            "Recolor isolated pixels to match their neighbors. 'auto': on, except for textures "
+            "drawn with 'grid' or 'band' layers."
+        ),
     )
     clamp: bool = Field(
         default=True, description="Snap every pixel to the palette as the last step."
@@ -187,7 +158,7 @@ class TextureSpec(DomainModel):
     """Specification of one Minecraft texture: what to make and how.
 
     Rules: mode='reference' needs 'reference'; mode='vanilla' needs 'vanilla'; mode='compose'
-    needs 'compose'. mode='describe' needs 'faces' for blocks and 'shape' for items.
+    needs 'compose'.
     """
 
     name: str = Field(
@@ -215,9 +186,9 @@ class TextureSpec(DomainModel):
     )
     mode: Mode = Field(
         description=(
-            "'compose': draw something new from layers of shapes and materials (best for new "
-            "blocks and items); 'vanilla': recolor a texture of the installed Minecraft (best for "
-            "variants); 'describe': procedural generation; 'reference': convert an image."
+            "'compose': draw something new, pixel by pixel ('grid' layers) and with shapes and "
+            "materials (best for anything that does not exist); 'vanilla': recolor a texture of "
+            "the installed Minecraft (best for variants); 'reference': shrink an image."
         )
     )
     reference: ReferenceSpec | None = Field(
@@ -241,24 +212,53 @@ class TextureSpec(DomainModel):
         default_factory=DownscaleSpec, description="Downscaling of the reference image."
     )
     palette: PaletteSpec = Field(default_factory=PaletteSpec, description="Allowed colors.")
-    faces: dict[Face, FaceSpec] = Field(
-        default_factory=dict,
-        validate_default=True,
+    post: PostSpec = Field(default_factory=PostSpec, description="Post-processing.")
+    compare_with: str | None = Field(
+        default=None,
+        pattern=COMPARE_PATTERN,
         description=(
-            "Generator per block face (kind='block', mode='describe'). Needs 'all', or both "
-            "'top' and 'side'. A specific face overrides 'all'; 'bottom' falls back to 'top', "
-            "'front'/'back' to 'side'."
+            "Game texture to show next to the result in the preview, e.g. 'item/netherite_sword' "
+            "or 'block/obsidian': judge the style, size and contrast against it. It does not "
+            "change the texture. Items and blocks only; needs the user's Minecraft."
         ),
     )
-    shape: ShapeSpec | None = Field(
+    in_hand: HeldParent | HandPose | None = Field(
         default=None,
-        validate_default=True,
-        description="Item shape. Required when kind='item' and mode='describe'.",
+        description=(
+            "Items only: also show the item in the player's hand in the preview (first person, "
+            "and as other players see it). 'handheld' for tools, weapons and staffs, 'generated' "
+            "for other items: the parent of the item's model in the mod. An object sets a custom "
+            "pose (larger, shifted, leaning). It does not change the texture."
+        ),
     )
-    post: PostSpec = Field(default_factory=PostSpec, description="Post-processing.")
+    edits: dict[Face, tuple[PixelEdit, ...]] = Field(
+        default_factory=dict,
+        description=(
+            "Pixel edits per face ('all' for items, mobs and one-drawing blocks), applied after "
+            "the post-processing, in order. patch_texture adds to them; leave them out of a new "
+            "spec to drop the edits."
+        ),
+    )
     export: ExportSpec | None = Field(
         default=None, description="Export to a mod's assets. Null: only write to the work dir."
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _without_generators(cls, data: Any) -> Any:
+        """Explain the removed procedural mode; ignore its empty fields in older saved specs."""
+        if not isinstance(data, dict):
+            return data
+        used = [name for name in _REMOVED_FIELDS if data.get(name)]
+        if data.get("mode") == _REMOVED_MODE or used:
+            what = "mode='describe'" if data.get("mode") == _REMOVED_MODE else f"'{used[0]}'"
+            msg = (
+                f"{what} was removed (SPEC-022): draw it with mode='compose' (a 'grid' layer; "
+                "compose.faces when a block's faces differ), or recolor a game texture with "
+                "mode='vanilla'"
+            )
+            raise ValueError(msg)
+        return {key: value for key, value in data.items() if key not in _REMOVED_FIELDS}
 
     @field_validator("mode")
     @classmethod
@@ -311,6 +311,24 @@ class TextureSpec(DomainModel):
                 _check_entity_prefix("base", value.base, kind)
         return value
 
+    @field_validator("compare_with")
+    @classmethod
+    def _compare_is_not_for_entities(cls, value: str | None, info: ValidationInfo) -> str | None:
+        if value is not None and info.data.get("kind") is TextureKind.ENTITY:
+            msg = "'compare_with' is only for items and blocks: the 3D views show a mob"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("in_hand")
+    @classmethod
+    def _in_hand_is_for_items(
+        cls, value: HeldParent | HandPose | None, info: ValidationInfo
+    ) -> HeldParent | HandPose | None:
+        if value is not None and info.data.get("kind") is not TextureKind.ITEM:
+            msg = "'in_hand' is only for kind='item'; remove it"
+            raise ValueError(msg)
+        return value
+
     @field_validator("compose")
     @classmethod
     def _compose_matches_mode(
@@ -337,46 +355,8 @@ class TextureSpec(DomainModel):
         if value is not None and not is_entity and value.model is not None:
             msg = "compose.model is only used with kind='entity'; remove it or change the kind"
             raise ValueError(msg)
-        return value
-
-    @field_validator("faces")
-    @classmethod
-    def _faces_match_kind(
-        cls, value: dict[Face, FaceSpec], info: ValidationInfo
-    ) -> dict[Face, FaceSpec]:
-        kind, mode = info.data.get("kind"), info.data.get("mode")
-        if value and kind is TextureKind.ITEM:
-            msg = "'faces' is only for kind='block'; describe items with 'shape'"
-            raise ValueError(msg)
-        if value and mode is not Mode.DESCRIBE:
-            msg = "'faces' is only used with mode='describe'; remove it or change the mode"
-            raise ValueError(msg)
-        if kind is TextureKind.BLOCK and mode is Mode.DESCRIBE:
-            if not value:
-                msg = (
-                    "kind='block' with mode='describe' requires 'faces', "
-                    "e.g. {'all': {'generator': 'stone'}}"
-                )
-                raise ValueError(msg)
-            missing = _FACE_COVERAGE - value.keys()
-            if Face.ALL not in value and missing:
-                names = ", ".join(sorted(f"'{face}'" for face in missing))
-                msg = f"'faces' needs 'all', or both 'top' and 'side' (missing {names})"
-                raise ValueError(msg)
-        return value
-
-    @field_validator("shape")
-    @classmethod
-    def _shape_matches_kind(cls, value: ShapeSpec | None, info: ValidationInfo) -> ShapeSpec | None:
-        kind, mode = info.data.get("kind"), info.data.get("mode")
-        if value is not None and kind is TextureKind.BLOCK:
-            msg = "'shape' is only for kind='item'; describe blocks with 'faces'"
-            raise ValueError(msg)
-        if value is not None and mode is not Mode.DESCRIBE:
-            msg = "'shape' is only used with mode='describe'; remove it or change the mode"
-            raise ValueError(msg)
-        if value is None and kind is TextureKind.ITEM and mode is Mode.DESCRIBE:
-            msg = "kind='item' with mode='describe' requires 'shape', e.g. {'template': 'sword'}"
+        if value is not None and value.faces and info.data.get("kind") is not TextureKind.BLOCK:
+            msg = "compose.faces is only for kind='block'; use compose.layers"
             raise ValueError(msg)
         return value
 

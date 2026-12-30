@@ -6,11 +6,26 @@ import numpy as np
 from numpy.typing import NDArray
 
 from texture_gen.core.reference import Clusters, fit_labels
-from texture_gen.domain.compose import Ellipse, Fill, Line, Pixels, Polygon, Rect, Region, Shape
+from texture_gen.domain.compose import (
+    EMPTY_CELL,
+    Band,
+    Drawing,
+    Ellipse,
+    Fill,
+    Grid,
+    Line,
+    Pixels,
+    Polygon,
+    Rect,
+    Region,
+    Shape,
+)
 from texture_gen.errors import SpecError
 
 type Mask = NDArray[np.bool_]
 type Floats = NDArray[np.float64]
+type Cells = NDArray[np.str_]
+"""One character per pixel (``'.'``: nothing)."""
 
 _EPS = 1e-9
 
@@ -79,6 +94,77 @@ def _region(shape: Region, height: int, width: int, reference: Clusters | None) 
     return mask
 
 
+def _band_cells(band: Band, height: int, width: int) -> Cells:
+    """The characters of ``band`` on the canvas.
+
+    Both coordinates are measured in pixels of the image, not in distance: ``along`` is the
+    advance on the longer side of the axis, and ``across`` the offset in a column (or in a row,
+    for axes closer to vertical). A 45° band then reads its whole section in every column.
+    """
+    ys, xs = np.mgrid[0:height, 0:width].astype(np.float64)
+    (x0, y0), (x1, y1) = band.start, band.end
+    dx, dy = float(x1 - x0), float(y1 - y0)
+    length, longest = float(np.hypot(dx, dy)), max(abs(dx), abs(dy))
+    along = ((xs - x0) * dx + (ys - y0) * dy) / length**2 * longest
+    offset = ((ys - y0) * dx - (xs - x0) * dy) / longest
+    across = offset * (np.sign(dx) if abs(dx) >= abs(dy) else -np.sign(dy))
+
+    count = len(band.sections[0])
+    half = np.full(across.shape, count / 2)
+    if band.tip > 0:
+        left = (longest - along) / band.tip
+        half = np.minimum(half, 0.5 + np.clip(left, 0.0, 1.0) * (count - 1) / 2)
+    from_first, from_last = across + half, half - across
+    inside = (along >= -_EPS) & (along <= longest + _EPS)
+    inside &= (from_first >= -_EPS) & (from_last > _EPS)
+    index = np.where(
+        from_first <= from_last,
+        np.floor(from_first + _EPS),
+        count - np.ceil(from_last - _EPS),
+    )
+    index = np.clip(index, 0, count - 1).astype(np.intp)
+    turn = np.floor(along + _EPS).astype(np.intp) % len(band.sections)
+    sections = np.array([list(section) for section in band.sections], dtype="<U1")
+    return np.where(inside, sections[turn, index], EMPTY_CELL)
+
+
+def _grid_cells(grid: Grid, height: int, width: int) -> Cells:
+    """The characters of ``grid`` at their place on the canvas."""
+    cells = np.full((height, width), EMPTY_CELL, dtype="<U1")
+    drawing = np.array([list(row) for row in grid.rows], dtype="<U1")
+    top, left = max(grid.y, 0), max(grid.x, 0)
+    bottom, right = min(grid.y + grid.height, height), min(grid.x + grid.width, width)
+    if bottom > top and right > left:
+        cells[top:bottom, left:right] = drawing[
+            top - grid.y : bottom - grid.y, left - grid.x : right - grid.x
+        ]
+    return cells
+
+
+def drawing_cells(shape: Drawing, height: int, width: int, mirror: str = "none") -> Cells:
+    """The characters of a drawing on a ``height × width`` canvas (clipped to it).
+
+    Args:
+        shape: The drawing: a grid or a band.
+        height: Canvas height.
+        width: Canvas width.
+        mirror: Also place the mirror image: ``'x'`` left-right, ``'y'`` top-bottom. Where both
+            meet, the original wins.
+
+    Returns:
+        ``(height, width)`` characters, ``'.'`` where there is no paint.
+    """
+    cells = (
+        _grid_cells(shape, height, width)
+        if isinstance(shape, Grid)
+        else _band_cells(shape, height, width)
+    )
+    if mirror == "none":
+        return cells
+    flipped = cells[:, ::-1] if mirror == "x" else cells[::-1, :]
+    return np.where(cells == EMPTY_CELL, flipped, cells)
+
+
 def rasterize(shape: Shape, height: int, width: int, reference: Clusters | None = None) -> Mask:
     """The pixels of a ``height × width`` canvas covered by ``shape``.
 
@@ -100,6 +186,8 @@ def rasterize(shape: Shape, height: int, width: int, reference: Clusters | None 
     """
     if isinstance(shape, Region):
         return _region(shape, height, width, reference)
+    if isinstance(shape, Drawing):
+        return np.asarray(drawing_cells(shape, height, width) != EMPTY_CELL)
     return _geometry(shape, height, width)
 
 
@@ -123,6 +211,6 @@ def _geometry(shape: Shape, height: int, width: int) -> Mask:
                 if 0 <= x < width and 0 <= y < height:
                     mask[y, x] = True
             return mask
-        case Region():
-            msg = "a 'region' shape is drawn from the reference, not from geometry"
+        case Region() | Grid() | Band():
+            msg = f"a {shape.type!r} shape is not drawn from geometry"
             raise SpecError(msg)

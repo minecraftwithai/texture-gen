@@ -27,6 +27,7 @@ class PipelineContext:
         reference_mask: Full-resolution silhouette of the prepared reference (items).
         guide: Color groups of the reference image of a compose spec (SPEC-019).
         emissive: Glowing layer of an entity painted on a model, if a material is emissive.
+        comparison: Game texture to show next to the result (``compare_with``, SPEC-023).
         palette: Resolved palette.
         faces: Texture per face; items and reference blocks use ``Face.ALL`` only.
         report: Validation report.
@@ -41,6 +42,7 @@ class PipelineContext:
     reference_mask: NDArray[np.bool_] | None = None
     guide: Clusters | None = None
     emissive: RGBAImage | None = None
+    comparison: RGBAImage | None = None
     palette: Palette | None = None
     faces: Mapping[Face, RGBAImage] = field(default_factory=dict)
     report: Report | None = None

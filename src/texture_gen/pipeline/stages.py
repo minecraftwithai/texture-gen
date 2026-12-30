@@ -4,8 +4,6 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-import numpy as np
-
 from texture_gen.core.color import resolve_palette
 from texture_gen.core.color.quantize import ALPHA_THRESHOLD
 from texture_gen.core.compose import (
@@ -18,8 +16,8 @@ from texture_gen.core.compose import (
     vanilla_patterns,
 )
 from texture_gen.core.downscale import get_downscaler
-from texture_gen.core.generators import run_generator
 from texture_gen.core.model import resolve_model
+from texture_gen.core.patch import apply_patch
 from texture_gen.core.postprocess import (
     OutlineMode,
     apply_light,
@@ -35,9 +33,11 @@ from texture_gen.core.preview import (
     comparison_row,
     compose_sheet,
     entity_panels,
+    game_row,
     item_panels,
     upscale,
 )
+from texture_gen.core.preview.held import held_row
 from texture_gen.core.preview.model3d import model_scale, model_views, render_model
 from texture_gen.core.reference import cluster_colors, fit_display
 from texture_gen.core.validation import ValidationContext, validate
@@ -65,14 +65,6 @@ _SEVERITY_ORDER = {Severity.ERROR: 0, Severity.WARNING: 1, Severity.INFO: 2}
 def ordered_faces[T](faces: Mapping[Face, T]) -> list[Face]:
     """The faces present in ``faces``, in ``Face`` declaration order (all, top, bottom, ...)."""
     return sorted(faces, key=_FACE_INDEX.__getitem__)
-
-
-def face_rng(seed: int, face: Face) -> np.random.Generator:
-    """Random generator of one block face, derived from ``(seed, face)``.
-
-    Adding or removing a face does not change the others.
-    """
-    return np.random.default_rng([seed, _FACE_INDEX[face]])
 
 
 REFERENCE_PANEL_SIDE = 128
@@ -204,28 +196,6 @@ class Downscale:
         return replace(ctx, faces={Face.ALL: img})
 
 
-@dataclass(frozen=True)
-class Generate:
-    """Run the procedural generator of every declared block face."""
-
-    name: str = "generate"
-
-    def __call__(self, ctx: PipelineContext) -> PipelineContext:
-        """Generate each face of ``spec.faces`` with its own rng (see :func:`face_rng`)."""
-        spec, palette = ctx.spec, ctx.require_palette()
-        faces = {
-            face: run_generator(
-                spec.faces[face].generator,
-                spec.size,
-                palette,
-                spec.faces[face].params,
-                face_rng(spec.seed, face),
-            )
-            for face in ordered_faces(spec.faces)
-        }
-        return replace(ctx, faces=faces)
-
-
 def _vanilla(spec: TextureSpec) -> VanillaSpec:
     if spec.vanilla is None:
         msg = "mode='vanilla' requires 'vanilla' with the texture to recolor"
@@ -286,7 +256,7 @@ class Recolor:
 
 @dataclass(frozen=True)
 class Compose:
-    """Paint ``spec.compose`` (SPEC-018) on a ``size × size`` canvas (face ``all``).
+    """Paint ``spec.compose`` (SPEC-018) on a ``size × size`` canvas, once per face (SPEC-022).
 
     Attributes:
         load_vanilla: Reads the vanilla textures of ``'vanilla:'`` patterns.
@@ -315,29 +285,24 @@ class Compose:
             img = colorize(compose_spec, material, shade)
             glow = emissive_layer(compose_spec, material, img)
             return replace(ctx, faces={Face.ALL: img}, emissive=glow)
-        img = compose(
-            compose_spec, spec.size, spec.size, seed=spec.seed, vanilla=vanilla, reference=ctx.guide
-        )
-        return replace(ctx, faces={Face.ALL: img})
-
-
-@dataclass(frozen=True)
-class RasterizeShape:
-    """Draw an item from its shape (SPEC-006, not available yet)."""
-
-    name: str = "rasterize_shape"
-
-    def __call__(self, ctx: PipelineContext) -> PipelineContext:
-        """Always fails until SPEC-006 adds the shape rasterizer.
-
-        Raises:
-            SpecError: Always, with what to do instead.
-        """
-        msg = (
-            "item shapes are not available yet (SPEC-006): for items use mode='reference' "
-            "with a reference image"
-        )
-        raise SpecError(msg)
+        layers = compose_spec.by_face()
+        faces = {}
+        for face in ordered_faces(layers):
+            try:
+                faces[face] = compose(
+                    layers[face],
+                    spec.size,
+                    spec.size,
+                    seed=spec.seed,
+                    vanilla=vanilla,
+                    reference=ctx.guide,
+                )
+            except SpecError as exc:
+                if face is Face.ALL:
+                    raise
+                msg = f"face '{face}': {exc}"
+                raise SpecError(msg) from exc
+        return replace(ctx, faces=faces)
 
 
 def _outline_mode(post: PostSpec) -> OutlineMode:
@@ -357,7 +322,7 @@ class PostProcess:
     follows the ``PostSpec`` and the flags below. Blocks with ``tiling='seamless'`` wrap around.
 
     Attributes:
-        light: Run ``apply_light`` (off for generated blocks: generators already shade).
+        light: Run ``apply_light`` (off for compose: its layers already have light).
         seamless: Run ``make_seamless('wrap_blend')`` when the spec asks for seamless tiling.
         clamp_only: Only ``clamp_palette`` (entity atlases painted on a model: orphans and
             outlines would eat the small faces).
@@ -391,6 +356,28 @@ class PostProcess:
         palette, faces = ctx.require_palette(), ctx.require_faces()
         processed = {face: self._process(img, ctx.spec, palette) for face, img in faces.items()}
         return replace(ctx, faces=processed)
+
+
+@dataclass(frozen=True)
+class ApplyEdits:
+    """Apply the pixel edits of ``spec.edits`` (SPEC-022), after everything else."""
+
+    name: str = "apply_edits"
+
+    def __call__(self, ctx: PipelineContext) -> PipelineContext:
+        """Edit every face that has edits.
+
+        Raises:
+            SpecError: Edits for a face the texture does not have, or off the canvas.
+        """
+        faces = dict(ctx.require_faces())
+        for face, edits in ctx.spec.edits.items():
+            if face not in faces:
+                known = ", ".join(f"'{name}'" for name in ordered_faces(faces))
+                msg = f"edits for face '{face}': this texture has: {known}"
+                raise SpecError(msg)
+            faces[face] = apply_patch(faces[face], edits)
+        return replace(ctx, faces=faces)
 
 
 def _main_face[T](faces: Mapping[Face, T]) -> Face:
@@ -460,10 +447,29 @@ def reference_row(reference: RGBAImage, result: RGBAImage) -> list[Panel]:
 
 
 @dataclass(frozen=True)
+class LoadComparison:
+    """Load the game texture of ``compare_with`` for the preview (SPEC-023)."""
+
+    load: VanillaLoader
+    name: str = "load_comparison"
+
+    def __call__(self, ctx: PipelineContext) -> PipelineContext:
+        """Read it from the version the spec uses, or the newest installed."""
+        spec = ctx.spec
+        if spec.compare_with is None:
+            return ctx
+        source = spec.compose or spec.vanilla
+        version = source.version if source is not None else None
+        return replace(ctx, comparison=self.load(spec.compare_with, version))
+
+
+@dataclass(frozen=True)
 class RenderPreview:
     """Compose the preview sheet (SPEC-009): item, block or entity sheet (SPEC-017).
 
-    In mode='vanilla' a last row shows the vanilla texture next to the result.
+    In mode='vanilla' a last row shows the vanilla texture next to the result; with
+    ``compare_with``, another one shows the game texture to judge it against. With ``in_hand``,
+    an item gets a row with the player holding it (SPEC-024).
     """
 
     name: str = "render_preview"
@@ -491,4 +497,9 @@ class RenderPreview:
                     main, model, 0.0, 0.0, model_scale(model, REFERENCE_PANEL_SIDE)
                 )
             rows.append(reference_row(ctx.source, result))
+        if ctx.comparison is not None:
+            tiled = ctx.spec.kind is TextureKind.BLOCK
+            rows.append(game_row(main, ctx.comparison, tiled=tiled))
+        if ctx.spec.in_hand is not None:
+            rows.append(held_row(main, ctx.spec.in_hand))
         return replace(ctx, preview=compose_sheet(rows))

@@ -4,18 +4,19 @@ from typing import Any
 
 import pytest
 
-DESCRIBE_BLOCK_EXAMPLE: dict[str, Any] = {
+COMPOSE_BLOCK_EXAMPLE: dict[str, Any] = {
     "name": "cyan_ore",
     "kind": "block",
     "size": 16,
     "seed": 42,
-    "mode": "describe",
-    "palette": {"preset": "vanilla_stone", "accents": [{"base": "#3fd4c8", "steps": 4}]},
-    "faces": {
-        "all": {
-            "generator": "ore",
-            "params": {"base": "stone", "clusters": 4, "cluster_size": [2, 4]},
-        }
+    "mode": "compose",
+    "compose": {
+        "materials": {"stone": {"color": "#79797e", "pattern": "noise"}},
+        "legend": {"c": "#3fd4c8"},
+        "layers": [
+            {"material": "stone"},
+            {"shape": {"type": "grid", "x": 4, "y": 4, "rows": [".cc.", "cccc", ".cc."]}},
+        ],
     },
     "post": {"tiling": "seamless", "light_direction": "top_left", "max_colors": 8},
     "export": {"modid": "meumod", "root": "./out"},
@@ -32,19 +33,21 @@ REFERENCE_ITEM_EXAMPLE: dict[str, Any] = {
     "post": {"outline": "darken_base", "remove_orphans": True, "light_direction": "top_left"},
 }
 
-DESCRIBE_ITEM_EXAMPLE: dict[str, Any] = {
+COMPOSE_ITEM_EXAMPLE: dict[str, Any] = {
     "name": "ruby_sword",
     "kind": "item",
-    "mode": "describe",
-    "palette": {"accents": [{"base": "#c0283a", "steps": 5, "hue_shift": 0.1}]},
-    "shape": {"template": "sword", "params": {"head_material": 0}},
+    "mode": "compose",
+    "compose": {
+        "legend": {"r": "#c0283a"},
+        "layers": [{"shape": {"type": "grid", "rows": ["..r", ".r.", "r.."]}}],
+    },
     "post": {"outline": "single", "outline_color": "#2a1010cc"},
 }
 
 
 @pytest.fixture
-def describe_block() -> dict[str, Any]:
-    return dict(DESCRIBE_BLOCK_EXAMPLE)
+def compose_block() -> dict[str, Any]:
+    return dict(COMPOSE_BLOCK_EXAMPLE)
 
 
 @pytest.fixture
@@ -53,5 +56,5 @@ def reference_item() -> dict[str, Any]:
 
 
 @pytest.fixture
-def describe_item() -> dict[str, Any]:
-    return dict(DESCRIBE_ITEM_EXAMPLE)
+def compose_item() -> dict[str, Any]:
+    return dict(COMPOSE_ITEM_EXAMPLE)

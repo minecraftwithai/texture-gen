@@ -28,6 +28,8 @@ LABEL_HEIGHT = text_size("A", LABEL_SCALE)[0] + 4
 
 GRID_TARGET = 256
 SLOT_TARGET = 128
+INVENTORY_TARGET = 64
+"""About the size of an item in the game's inventory."""
 TILE_TARGET = 240
 CUBE_TARGET = 256
 ATLAS_TARGET = 512
@@ -224,6 +226,33 @@ def entity_panels(img: RGBAImage) -> list[list[Panel]]:
 def entity_sheet(img: RGBAImage) -> RGBAImage:
     """The preview sheet of an entity texture (see :func:`entity_panels`)."""
     return compose_sheet(entity_panels(img))
+
+
+def _slots(images: Sequence[tuple[str, RGBAImage]], target: int) -> list[Panel]:
+    """Each image in a slot, all about ``target`` pixels wide whatever their size."""
+    return [
+        Panel(label, inventory_slot(img, _factor(target, max(img.shape[:2]))))
+        for label, img in images
+    ]
+
+
+def game_row(result: RGBAImage, game: RGBAImage, *, tiled: bool = False) -> list[Panel]:
+    """Panels ``[NEW] [GAME]``, large and then at inventory size (SPEC-023).
+
+    Args:
+        result: The new texture.
+        game: The game texture to judge it against (any size).
+        tiled: Repeat both 2×2 (blocks).
+
+    Returns:
+        One row of panels, to append to a sheet's rows.
+    """
+    check_rgba(result, "new texture")
+    check_rgba(game, "game texture")
+    if tiled:
+        result, game = np.tile(result, (2, 2, 1)), np.tile(game, (2, 2, 1))
+    images = (("NEW", result), ("GAME", game))
+    return [*_slots(images, SLOT_TARGET), *_slots(images, INVENTORY_TARGET)]
 
 
 def comparison_row(before: RGBAImage, after: RGBAImage) -> list[Panel]:

@@ -45,8 +45,8 @@ def test_report_issues_by_severity() -> None:
     assert [i.code for i in report.issues_with(Severity.ERROR)] == ["FRAGMENTED"]
 
 
-def test_texture_result_round_trip(describe_block: dict[str, Any]) -> None:
-    spec = TextureSpec.model_validate(describe_block)
+def test_texture_result_round_trip(compose_block: dict[str, Any]) -> None:
+    spec = TextureSpec.model_validate(compose_block)
     result = TextureResult(
         texture_paths=(Path("out/cyan_ore/cyan_ore.png"),),
         preview_paths=(Path("out/cyan_ore/cyan_ore_preview.png"),),

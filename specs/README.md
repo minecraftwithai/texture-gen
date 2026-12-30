@@ -14,8 +14,8 @@ Arquitetura geral: [`../PLAN.md`](../PLAN.md).
 | [002](SPEC-002-color-palette.md) | Cor e paletas | 1 | 001 | ✅ | Done |
 | [003](SPEC-003-image-io-preprocess.md) | I/O e pré-processamento | 1 | 001 | ✅ | Done |
 | [004](SPEC-004-downscale.md) | Downscale | 2 | 002, 003 | ✅ | Done |
-| [005](SPEC-005-procedural-generators.md) | Geradores procedurais (blocos) | 3 | 002 | parcial (stone, ore) | In progress (MVP feito) |
-| [006](SPEC-006-item-shapes.md) | Formas de item | 3 | 002, 007 | — | Todo |
+| [005](SPEC-005-procedural-generators.md) | Geradores procedurais (blocos) | 3 | 002 | parcial (stone, ore) | Superseded (022) |
+| [006](SPEC-006-item-shapes.md) | Formas de item | 3 | 002, 007 | — | Superseded (022) |
 | [007](SPEC-007-postprocess.md) | Pós-processamento | 2 | 002 | ✅ | Done |
 | [008](SPEC-008-validation.md) | Validação e métricas | 2 | 001, 002 | ✅ | Done |
 | [009](SPEC-009-preview.md) | Prévias | 2 | 001, 002 | ✅ | Done |
@@ -31,12 +31,15 @@ Arquitetura geral: [`../PLAN.md`](../PLAN.md).
 | [019](SPEC-019-reference-guide.md) | Imagem de referência como guia da criação | 3 | 018, 003, 008, 009, 013 | — | Done |
 | [020](SPEC-020-entity-compose.md) | Mobs, fase 2: pintar texturas novas em moldes vanilla | 3 | 017, 018, 019 | — | Review |
 | [021](SPEC-021-custom-models.md) | Mobs, fase 3: moldes novos e export para o Blockbench | 3 | 020 | — | Review |
+| [022](SPEC-022-free-drawing.md) | Desenho livre em grade e fim dos geradores procedurais | 3 | 018, 019, 020, 011, 013 | — | Review |
+| [023](SPEC-023-bands-compare.md) | Faixas calculadas e comparação com o jogo | 3 | 022 | — | Done |
+| [024](SPEC-024-in-hand-preview.md) | Prévia do item na mão | 3 | 009, 020, 023 | — | Done |
 
-Status possíveis: `Todo` → `In progress` → `Review` → `Done` (ou `Blocked`, com motivo).
+Status possíveis: `Todo` → `In progress` → `Review` → `Done` (ou `Blocked`, com motivo; `Superseded`, com a SPEC que substitui).
 
 ## Ordem sugerida
 `000 → 001 → 002 → 003 → 004 → 007 → 008 → 009 → 005 (stone, ore) → 011 → 013` (**MVP**)
-`→ 010 → 012 → 006 → 005 (restante) → 014 → 015`
+`→ 016 → 017 → 018 → 019 → 020 → 021 → 022 → 023 → 024 → 010 → 012 → 014 → 015` (a 022 substitui a 005 e a 006)
 
 ## Template
 

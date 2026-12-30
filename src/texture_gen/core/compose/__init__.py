@@ -13,6 +13,7 @@ from texture_gen.core.compose.materials import (
 )
 from texture_gen.core.compose.paint import (
     NO_MATERIAL,
+    Stroke,
     colorize,
     compose,
     compose_maps,
@@ -20,30 +21,36 @@ from texture_gen.core.compose.paint import (
     emissive_layer,
     layer_mask,
     layer_pieces,
+    layer_strokes,
     material_levels,
     mirrored,
     paint_layers,
+    paint_materials,
     resolve_references,
     shading_offsets,
     vanilla_patterns,
 )
-from texture_gen.core.compose.rasterize import rasterize
+from texture_gen.core.compose.rasterize import drawing_cells, rasterize
 
 __all__ = [
     "NO_MATERIAL",
+    "Stroke",
     "base_color",
     "colorize",
     "compose",
     "compose_maps",
     "compose_palette",
+    "drawing_cells",
     "emissive_layer",
     "layer_mask",
     "layer_pieces",
+    "layer_strokes",
     "material_levels",
     "material_ramp",
     "material_rng",
     "mirrored",
     "paint_layers",
+    "paint_materials",
     "pattern_field",
     "pattern_levels",
     "rasterize",

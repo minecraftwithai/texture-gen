@@ -24,6 +24,8 @@ class ValidationContext:
         max_colors: Limit for ``TOO_MANY_COLORS``; ``None`` skips the rule.
         reference_mask: Full-resolution silhouette of the reference, for ``silhouette_iou``.
         expect_seamless: Blocks must tile (``NOT_SEAMLESS``; orphans wrap around).
+        drawn: The texture is a hand-made drawing (SPEC-022): it is not retouched, so what looks
+            wrong may be intended and the hints talk about the drawing.
         allow_black_outline: Pure black outline was asked for (skips ``PURE_BLACK_OUTLINE``).
         spec: The spec as executed, copied into the report.
         reference_colors: Color groups of a guiding reference image (SPEC-019).
@@ -35,6 +37,7 @@ class ValidationContext:
     max_colors: int | None = None
     reference_mask: NDArray[np.bool_] | None = None
     expect_seamless: bool = True
+    drawn: bool = False
     allow_black_outline: bool = False
     spec: TextureSpec | None = None
     reference_colors: tuple[Color, ...] | None = None
@@ -51,12 +54,14 @@ class ValidationContext:
     ) -> Self:
         """Context for ``spec``, with the palette, reference mask and colors if any."""
         color = spec.post.outline_color
+        drawn = spec.compose is not None and spec.compose.is_drawn
         return cls(
             kind=spec.kind,
             palette=palette,
             max_colors=spec.post.max_colors,
             reference_mask=reference_mask,
-            expect_seamless=spec.post.tiling != "none",
+            expect_seamless=spec.post.tiling != "none" or drawn,
+            drawn=drawn,
             allow_black_outline=(
                 spec.post.outline == "single" and color is not None and color.rgba[:3] == _BLACK
             ),

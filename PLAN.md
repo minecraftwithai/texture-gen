@@ -1,9 +1,9 @@
 # PLAN — texture-gen
 
 > Gerador de texturas no estilo Minecraft (Java Edition), pensado para ser **operado pelo Claude**.
-> O Claude não desenha a imagem do zero: ele **descreve** a textura numa especificação estruturada
-> (modo *descrição*) ou **adapta uma imagem de referência** (modo *referência*), e a ferramenta faz
-> a parte técnica e determinística. Depois o Claude **olha a prévia** e ajusta.
+> O Claude **desenha** a textura numa especificação estruturada (uma grade de texto, 1 caractere = 1 pixel),
+> **recolore** uma textura do jogo ou **adapta uma imagem**, e a ferramenta faz a parte técnica e
+> determinística. Depois o Claude **olha a prévia** e corrige.
 
 Documento de arquitetura e roadmap. O desenvolvimento é dividido em **SPECs** em [`specs/`](specs/README.md):
 uma SPEC por unidade entregável, implementada e revisada isoladamente no Claude Code.
@@ -15,7 +15,8 @@ uma SPEC por unidade entregável, implementada e revisada isoladamente no Claude
 ### 1.1 Problema
 - Imagens de IA têm cerca de 1024×1024 pixels. Uma textura do Minecraft tem **16×16** (256 pixels).
   A redução ingênua gera borrão, cores demais e silhueta perdida.
-- O Claude é bom em **decidir** (estilo, paleta, parâmetros, correções pontuais) e ruim em **desenhar** pixel por pixel do zero.
+- O Claude desenha bem pixel por pixel quando escreve a textura como uma **grade de texto**, vê o resultado e corrige. Às
+  cegas, por coordenadas ou só com parâmetros, não (ver SPEC-022).
 - As texturas precisam seguir convenções: paleta curta em *ramps*, luz vindo do canto superior esquerdo, contorno em itens, blocos que emendam (tiling) e arquivos JSON do mod.
 
 ### 1.2 Solução
@@ -29,19 +30,21 @@ Uma biblioteca Python determinística, exposta por três interfaces:
 
 ### 1.3 Modos de geração
 
+| Modo | Para quê | Como |
+|---|---|---|
+| `compose` | Coisas novas (item, bloco, mob) | O Claude **desenha**: camadas em grade de texto (1 caractere = 1 pixel, cores exatas), com formas e materiais vanilla como apoio. Uma imagem pode servir de guia. |
+| `vanilla` | Variantes do que já existe | Recolore uma textura do Minecraft instalado. |
+| `reference` | Converter uma imagem pronta | Pré-processo → downscale → quantização. |
+
 ```
-           ┌────────────── Modo DESCRIÇÃO ──────────────┐
- prompt ──►│ Claude escreve TextureSpec (JSON)           │
-           │   └► Generator procedural (stone, ore, ...) │──┐
-           └─────────────────────────────────────────────┘  │
-           ┌────────────── Modo REFERÊNCIA ─────────────┐  │    ┌──────────────┐   ┌─────────┐   ┌──────────┐
- imagem ──►│ Claude escreve TextureSpec + caminho da img │  ├──►│ Pós-processo │──►│Validação│──►│ Prévia + │
-           │   └► Pré-processo → Downscale → Quantização │──┘    │ (regras MC)  │   │(métricas)│   │ Export   │
-           └─────────────────────────────────────────────┘       └──────────────┘   └─────────┘   └──────────┘
-                                                                                            │
-                                    Claude lê o report + a prévia ◄─────────────────────────┘
-                                    e ajusta a spec (ou aplica patch de pixels) → roda de novo
+ descrição, imagem ──► Claude escreve a TextureSpec ──► pipeline do modo ──► pós-processo ──► edições
+                              ▲                                                                  │
+                              │                                                                  ▼
+                              └── Claude olha a prévia + o report e corrige ◄── prévia ◄── validação
 ```
+
+Os geradores procedurais (modo `describe`) foram retirados na [SPEC-022](specs/SPEC-022-free-drawing.md): eles
+decidiam o desenho no lugar do Claude.
 
 O **ciclo de revisão** (gerar → ver a prévia → corrigir) é parte do produto, não um detalhe.
 
@@ -49,7 +52,7 @@ O **ciclo de revisão** (gerar → ver a prévia → corrigir) é parte do produ
 
 **Funcionais**
 - RF01. Gerar textura de **item** e de **bloco** em **16×16** (obrigatório). 32×32 e 64×64 são opcionais, pelo mesmo caminho de código.
-- RF02. Modo descrição: gerar a partir de `TextureSpec` sem nenhuma imagem de entrada.
+- RF02. Desenho livre (`compose`): gerar a partir de `TextureSpec` sem nenhuma imagem de entrada.
 - RF03. Modo referência: converter uma imagem (PNG/JPG/WebP) em textura.
 - RF04. Blocos com faces distintas (`top`, `side`, `bottom`, `front`) e textura que emenda (*seamless*).
 - RF05. Gerar prévias ampliadas: textura ×16, tiling 3×3, cubo isométrico e item em slot de inventário.
@@ -68,7 +71,7 @@ O **ciclo de revisão** (gerar → ver a prévia → corrigir) é parte do produ
 
 ### 1.5 Fora de escopo (v1)
 - Gerar imagens com IA dentro da ferramenta (a referência vem de fora).
-- Entidades/mobs com UV complexo e skins (fase futura, ver §9).
+- Skins e armaduras (fase futura, ver §9). Mobs entraram pelas SPECs 017, 020 e 021.
 - Interface gráfica.
 - Minecraft Bedrock.
 
@@ -126,7 +129,7 @@ Arquitetura em camadas, no estilo **ports & adapters (hexagonal)**:
 └───────────────────────────────────┬─────────────────────────────────────────┘
                                     ▼
 ┌──────────────────────────── core/ (puro, sem I/O) ──────────────────────────┐
-│  color/  downscale/  generators/  shapes/  postprocess/  validation/  preview/  │
+│  color/  compose/  entity/  downscale/  postprocess/  validation/  preview/  noise │
 └───────────────────────────────────┬─────────────────────────────────────────┘
                                     ▼
 ┌──────────────────────────── domain/ ────────────────────────────────────────┐
@@ -151,9 +154,9 @@ que inspeciona os imports.
 | **Facade** | `application.TextureService` | CLI e MCP chamam uma API única. Nenhuma regra de negócio nos adapters. |
 | **Pipeline / Chain of Responsibility** | `pipeline/` | Cada etapa (`Stage`) recebe e devolve um `PipelineContext`. Fácil de inserir, remover e testar etapas. |
 | **Strategy** | downscale, quantização, remoção de fundo | Vários algoritmos intercambiáveis, escolhidos pela spec (`downscale.method = "mode"`). |
-| **Registry (plugin)** | `generators/`, `shapes/` | `@register_generator("ore")` adiciona um gerador novo sem mexer no código existente (Open/Closed). |
+| **Registry (plugin)** | `downscale/`, `validation/`, remoção de fundo | Um decorator adiciona um algoritmo ou regra sem mexer no código existente (Open/Closed). |
 | **Value Object** | `Color`, `Palette`, `Ramp` | Imutáveis (`frozen=True`), comparáveis por valor, seguros para cache. |
-| **Builder** | `pipeline/builders.py` | Monta o pipeline certo a partir da spec (item vs. bloco, descrição vs. referência). |
+| **Builder** | `pipeline/builders.py` | Monta o pipeline certo a partir da spec (`compose`, `vanilla` ou `reference`). |
 | **Specification / Rule** | `validation/` | Cada regra de validação é um objeto `Rule` com `check(img, spec) -> list[Issue]`. Regras plugáveis. |
 | **Template Method** (leve) | `Exporter` base | Fluxo de exportação comum, com etapas específicas para item e bloco. |
 
@@ -166,21 +169,17 @@ A **spec é a linguagem entre o Claude e a ferramenta**. O Claude escreve uma sp
 O JSON Schema é gerado do modelo Pydantic e exposto pela CLI (`texgen schema`) e pelo MCP, para o Claude
 sempre escrever specs válidas.
 
-Exemplo (modo descrição, bloco de minério):
+Exemplo (desenho em grade, item):
 
 ```json
 {
-  "name": "cyan_ore",
-  "kind": "block",
-  "size": 16,
-  "seed": 42,
-  "mode": "describe",
-  "palette": { "preset": "vanilla_stone", "accents": [{ "base": "#3fd4c8", "steps": 4 }] },
-  "faces": {
-    "all": { "generator": "ore", "params": { "base": "stone", "clusters": 4, "cluster_size": [2, 4] } }
-  },
-  "post": { "tiling": "seamless", "light_direction": "top_left", "max_colors": 8 },
-  "export": { "modid": "meumod", "root": "./out" }
+  "name": "ruby", "kind": "item", "mode": "compose",
+  "compose": {
+    "legend": {"k": "#4a0f1c", "d": "#8a1c30", "b": "#b3283a", "l": "#e0586a", "w": "#ffc4c4"},
+    "layers": [{"shape": {"type": "grid", "x": 4, "y": 4, "rows": [
+      "..kkkk..", ".klwlbk.", "klwlbbdk", "kllbbbdk", "klbbbddk", "kbbbdddk", ".kbdddk.", "..kkkk.."
+    ]}}]
+  }
 }
 ```
 
@@ -238,14 +237,14 @@ texture-gen/
 │       │   ├── color/          # conversões OKLab, ramps, quantização, presets de paleta
 │       │   ├── preprocess/     # remoção de fundo, recorte, normalização
 │       │   ├── downscale/      # strategies: nearest, box, mode, edge_aware
-│       │   ├── generators/     # registry + noise, stone, ore, wood_log, planks, dirt, sand, metal, bricks, leaves
-│       │   ├── shapes/         # primitivas de item (polígono, linha, elipse) → rasterização
+│       │   ├── compose/        # grade, formas, legenda e materiais → textura
+│       │   ├── noise.py        # ruído periódico dos materiais `noise`
 │       │   ├── postprocess/    # outline, shading, orphans, seamless, clamp de paleta
 │       │   ├── validation/     # Rule + regras
 │       │   ├── preview/        # upscale, tile 3x3, cubo isométrico, slot
 │       │   └── patch.py        # aplicação de patch de pixels
 │       ├── pipeline/           # Stage, PipelineContext, Pipeline, builders
-│       ├── application/        # TextureService (facade)
+│       ├── application/        # TextureService (facade) e o guia de desenho (Markdown)
 │       ├── infra/              # image_io, exporter (assets/JSON), settings, logging
 │       └── adapters/
 │           ├── cli/            # Typer app → `texgen`
@@ -297,7 +296,7 @@ Layout `src/` (evita imports acidentais do diretório de trabalho). Um pacote po
 
 ### 5.3 Git e fluxo
 - Commits no padrão **Conventional Commits** (`feat(core): add mode downscaler`), com referência à SPEC no corpo.
-- Uma branch por SPEC: `spec/005-procedural-generators`.
+- Uma branch por SPEC: `spec/022-free-drawing`.
 - **pre-commit**: ruff, ruff-format, mypy, checagem de fim de linha e de arquivo grande.
 - Decisões relevantes viram **ADR** em `docs/adr/` (ex.: "ADR-001: OKLab para quantização").
 
@@ -335,7 +334,7 @@ Tools planejadas (SPEC-013):
 | Tool | Entrada | Saída |
 |---|---|---|
 | `get_spec_schema` | — | JSON Schema da `TextureSpec` |
-| `list_generators` | — | geradores, parâmetros e exemplos |
+| `get_drawing_guide` | — | guia de arte e exemplos completos de desenho em grade |
 | `list_palettes` | — | presets de paleta |
 | `generate_texture` | `TextureSpec` | Report + **imagens da prévia** (ImageContent) |
 | `patch_texture` | caminho + lista de pixels `{x,y,color}` | Report + prévia |
@@ -350,11 +349,11 @@ Opcional: aceitar base64 no futuro.
 
 ### 6.2 Claude Code: skill + CLI (ou o mesmo MCP)
 `skill/SKILL.md` ensina:
-1. Escolher o modo (descrição ou referência) e o kind (item ou bloco).
-2. Consultar `texgen schema` e `texgen generators`.
+1. Escolher o modo (`compose`, `vanilla` ou `reference`) e o kind (item, bloco ou mob).
+2. Ler o guia de desenho e consultar `texgen schema`.
 3. Escrever a spec, rodar `texgen generate spec.json --preview`.
 4. **Abrir a prévia** (`*_preview.png`) e avaliar com um checklist de estilo.
-5. Iterar: ajustar a spec ou aplicar `texgen patch`. No máximo ~3 iterações antes de mostrar ao usuário.
+5. Iterar: ajustar a spec ou aplicar `texgen patch`. Repetir enquanto houver algo a corrigir e mostrar ao usuário.
 6. Exportar para o mod.
 
 Também traz o **guia de estilo Minecraft** (em `skill/reference/style-guide.md`):
@@ -377,8 +376,9 @@ Detalhes em [`specs/README.md`](specs/README.md). Ordem recomendada (dependênci
 |  | **SPEC-007** Pós-processamento | outline, shading, órfãos, seamless, clamp |
 |  | **SPEC-008** Validação | regras + métricas + hints |
 |  | **SPEC-009** Prévias | ×16, 3×3, cubo isométrico, slot |
-| 3. Modo descrição | **SPEC-005** Geradores procedurais (blocos) | noise, stone, ore, wood, planks, dirt, sand, metal, bricks, leaves |
-|  | **SPEC-006** Formas de item | primitivas vetoriais → sprite 16×16 |
+| 3. Criação | **SPEC-016** e **017** Base vanilla | recolorir blocos, itens e mobs do jogo |
+|  | **SPEC-018** a **021** `compose` | camadas, materiais, imagem como guia e mobs |
+|  | **SPEC-022** Desenho livre | grade de texto, faces de bloco e guia de desenho (substitui as SPECs 005 e 006) |
 | 4. Orquestração | **SPEC-010** Export Minecraft | PNG + modelos + blockstate + lang (+ mcmeta) |
 |  | **SPEC-011** Pipeline e TextureService | stages, builders, facade, patch |
 | 5. Interfaces | **SPEC-012** CLI | `texgen` |
@@ -386,7 +386,7 @@ Detalhes em [`specs/README.md`](specs/README.md). Ordem recomendada (dependênci
 |  | **SPEC-014** Skill | `SKILL.md` + guia de estilo + exemplos |
 | 6. Docs | **SPEC-015** Documentação | MkDocs + mkdocstrings + guias |
 
-**MVP** = SPECs 000 a 004, 007 a 009, 011 e 013, com geração de item por referência + bloco `stone`/`ore` por descrição,
+**MVP** = SPECs 000 a 004, 007 a 009, 011 e 013, com geração de item por referência e de bloco,
 em 16×16, pelo Claude Desktop. As demais SPECs completam a v1.
 
 ---
@@ -420,5 +420,5 @@ em 16×16, pelo Claude Desktop. As demais SPECs completam a v1.
 | Downscale de imagem de IA perder a silhueta | Strategies múltiplas, `edge_aware`, validação de silhueta com hint e ciclo de revisão pela prévia |
 | Fundo complexo na referência | Pedir fundo liso no prompt da IA geradora; extra `rembg` quando houver wheel cp315 |
 | API do SDK MCP v2 diferente do esperado | Confirmar no Context7 na SPEC-013; o adapter é fino e isolado |
-| Resultado "genérico" no modo descrição | Presets calibrados com texturas de referência próprias e testes golden revisados visualmente |
+| Desenho do Claude fraco ou "genérico" | Guia de desenho com exemplos, texturas vanilla parecidas como estudo e ciclo de revisão pela prévia |
 | Escopo crescer (mobs, animação) | Fora da v1, listado no §9 |

@@ -36,8 +36,8 @@ def test_context_from_block_spec() -> None:
         {
             "name": "test_block",
             "kind": "block",
-            "mode": "describe",
-            "faces": {"all": {"generator": "stone"}},
+            "mode": "reference",
+            "reference": {"path": "refs/stone.png"},
             "post": {"tiling": "none", "max_colors": 6},
         }
     )
@@ -55,8 +55,8 @@ def test_context_allows_black_outline_only_when_asked(color: str, allowed: bool)
         {
             "name": "test_item",
             "kind": "item",
-            "mode": "describe",
-            "shape": {"template": "sword"},
+            "mode": "reference",
+            "reference": {"path": "refs/sword.png"},
             "post": {"outline": "single", "outline_color": color},
         }
     )
@@ -65,7 +65,7 @@ def test_context_allows_black_outline_only_when_asked(color: str, allowed: bool)
 
 def test_report_carries_metrics_and_spec() -> None:
     spec = TextureSpec.model_validate(
-        {"name": "b", "kind": "block", "mode": "describe", "faces": {"all": {"generator": "stone"}}}
+        {"name": "b", "kind": "block", "mode": "reference", "reference": {"path": "b.png"}}
     )
     report = validate(periodic_noise_block(STONE, seed=2), ValidationContext.from_spec(spec))
     assert report.spec == spec

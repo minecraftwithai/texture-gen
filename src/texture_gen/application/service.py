@@ -12,7 +12,6 @@ from texture_gen.application.layout import TextureFiles, sidecar_candidates, spe
 from texture_gen.application.ports import Exporter
 from texture_gen.core.color.presets import get_preset, list_presets
 from texture_gen.core.compose import vanilla_patterns
-from texture_gen.core.generators import list_generators
 from texture_gen.core.model import list_models, model_info, resolve_model, to_bbmodel
 from texture_gen.core.patch import apply_patch
 from texture_gen.core.preprocess import list_removers, prepare_reference, register_remover
@@ -20,7 +19,7 @@ from texture_gen.core.preview import block_sheet, entity_sheet, item_sheet
 from texture_gen.core.reference import analysis_sheet, cluster_colors
 from texture_gen.core.validation import ValidationContext, validate
 from texture_gen.core.vanilla import color_counts
-from texture_gen.domain.catalog import GeneratorInfo, PaletteInfo
+from texture_gen.domain.catalog import PaletteInfo
 from texture_gen.domain.export import ExportResult
 from texture_gen.domain.model import ModelInfo
 from texture_gen.domain.patch import PixelEdit
@@ -48,6 +47,8 @@ from texture_gen.pipeline import (
 
 DEFAULT_WORKDIR = Path("out")
 """Work dir used when none is given: ``./out/<name>/``."""
+DRAWING_GUIDE = Path(__file__).with_name("drawing_guide.md")
+"""The art guide served to Claude (package data)."""
 VANILLA_PREVIEWS = "_vanilla"
 """Subfolder of the work dir with the previews of vanilla textures."""
 REFERENCE_PREVIEWS = "_reference"
@@ -168,6 +169,8 @@ class TextureService:
     ) -> TextureResult:
         """Edit pixels of a generated texture, then refresh its preview, report and spec file.
 
+        The edits are added to ``edits`` in the spec file, so generating it again keeps them.
+
         Args:
             texture: A face PNG made by :meth:`generate` (it is overwritten).
             edits: Pixel edits, applied in order.
@@ -187,6 +190,8 @@ class TextureService:
         face = self._face_of(texture, paths)
         faces = {key: _read_texture(path) for key, path in paths.items()}
         faces[face] = apply_patch(faces[face], edits)
+        saved = (*resolved.edits.get(face, ()), *edits)
+        resolved = resolved.model_copy(update={"edits": {**resolved.edits, face: saved}})
         start = replace(start_context(resolved), faces=faces)
         review = build_review_pipeline(
             resolved, load_image=load_image, load_vanilla=self._vanilla.read_texture
@@ -273,9 +278,9 @@ class TextureService:
         """JSON Schema of ``TextureSpec``, with a description on every field."""
         return TextureSpec.json_schema()
 
-    def generators(self) -> list[GeneratorInfo]:
-        """The procedural generators, with parameter schemas and examples, sorted by name."""
-        return list_generators()
+    def drawing_guide(self) -> str:
+        """The art guide for drawing textures as grids, in Markdown (SPEC-022)."""
+        return DRAWING_GUIDE.read_text(encoding="utf-8")
 
     def palettes(self) -> list[PaletteInfo]:
         """The palette presets, sorted by name."""

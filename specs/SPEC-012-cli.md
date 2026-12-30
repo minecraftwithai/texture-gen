@@ -22,7 +22,7 @@ Comandos:
 | `texgen validate TEXTURE.png --kind item\|block [--json]` | Valida textura existente |
 | `texgen export OUTDIR/<name> --modid M --root PATH [--overwrite] [--dry-run]` | Exporta para o mod |
 | `texgen schema` | Imprime o JSON Schema da spec |
-| `texgen generators [--json]` | Lista geradores e parâmetros |
+| `texgen guide` | Imprime o guia de desenho (SPEC-022) |
 | `texgen palettes [--json]` | Lista presets |
 | `texgen --version` | Versão |
 

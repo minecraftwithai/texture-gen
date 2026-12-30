@@ -1,6 +1,6 @@
 # SPEC-006 — Formas de item (modo descrição)
 
-- **Status:** Todo
+- **Status:** Superseded pela [SPEC-022](SPEC-022-free-drawing.md): nunca implementada
 - **Fase:** 3
 - **Depende de:** SPEC-002, SPEC-007
 - **Pacotes afetados:** `src/texture_gen/core/shapes/`

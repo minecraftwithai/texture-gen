@@ -53,7 +53,7 @@ def test_compose_requires_its_mode() -> None:
         TextureSpec.model_validate(_with(GEM_ITEM, ("compose",), None))
     with pytest.raises(ValidationError, match="'compose' is only used with mode='compose'"):
         TextureSpec.model_validate(
-            _with(STONE_BLOCK, ("mode",), "describe") | {"faces": {"all": {"generator": "stone"}}}
+            _with(STONE_BLOCK, ("mode",), "reference") | {"reference": {"path": "refs/stone.png"}}
         )
 
 
