@@ -37,6 +37,14 @@ type IntMap = NDArray[np.int16]
 
 NO_MATERIAL = -1
 _THIRD = 1.0 / 3.0
+_OPPOSITE = {
+    PartFace.FRONT: PartFace.BACK,
+    PartFace.BACK: PartFace.FRONT,
+    PartFace.LEFT: PartFace.RIGHT,
+    PartFace.RIGHT: PartFace.LEFT,
+    PartFace.TOP: PartFace.BOTTOM,
+    PartFace.BOTTOM: PartFace.TOP,
+}
 
 
 @dataclass(frozen=True, eq=False)
@@ -213,19 +221,31 @@ def layer_pieces(
     """
     if layer.part is None:
         return [layer_mask(layer, height, width, reference)]
-    return [
+    pieces = [
         _placed(layer_mask(layer, rect[3], rect[2], reference), rect, height, width)
         for rect in _target_faces(layer, model)
     ]
+    if not layer.through:
+        return pieces
+    return pieces + [
+        _placed(_turned(layer_mask(layer, rect[3], rect[2], reference), layer), rect, height, width)
+        for rect in _target_faces(layer, model, behind=True)
+    ]
 
 
-def _target_faces(layer: LayerSpec, model: ModelSpec | None) -> list[Rect]:
-    """Atlas rectangles of the faces a part layer paints.
+def _turned(drawing: np.ndarray, layer: LayerSpec) -> np.ndarray:
+    """A drawing as seen from behind its face (top and bottom are laid out the same way)."""
+    return drawing if layer.face in (PartFace.TOP, PartFace.BOTTOM) else drawing[:, ::-1]
+
+
+def _target_faces(layer: LayerSpec, model: ModelSpec | None, *, behind: bool = False) -> list[Rect]:
+    """Atlas rectangles of the faces a part layer paints (or of the opposite ones).
 
     Raises:
         SpecError: No model, or an unknown part or cube.
     """
-    return [rect for cube in _layer_cubes(layer, model) for rect in target_rects(cube, layer.face)]
+    face = _OPPOSITE[layer.face] if behind else layer.face
+    return [rect for cube in _layer_cubes(layer, model) for rect in target_rects(cube, face)]
 
 
 def _layer_parts(layer: LayerSpec, model: ModelSpec | None) -> tuple[PartSpec, ...]:
@@ -288,6 +308,11 @@ def _drawing_strokes(
             for _, _, w, h in targets:
                 _check_grid_fits(drawing, w, h, where)
     placed = [(drawing_cells(drawing, rect[3], rect[2], layer.mirror), rect) for rect in targets]
+    if layer.through:
+        placed += [
+            (_turned(drawing_cells(drawing, rect[3], rect[2], layer.mirror), layer), rect)
+            for rect in _target_faces(layer, model, behind=True)
+        ]
     return _strokes_of(layer, drawing, legend, placed, canvas)
 
 

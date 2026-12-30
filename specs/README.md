@@ -44,12 +44,13 @@ Arquitetura geral: [`../PLAN.md`](../PLAN.md).
 | [032](SPEC-032-chat-images.md) | Imagens do Chat | 5 | 013, 025 | — | Review |
 | [033](SPEC-033-linked-parts.md) | Peças ligadas, repetidas e espelhadas | 3 | 020, 021, 030 | — | Review |
 | [034](SPEC-034-whole-part-painting.md) | Pintura da peça inteira | 3 | 022, 033 | — | Review |
+| [035](SPEC-035-ribbed-webs.md) | Lâminas com nervuras | 3 | 022, 028, 033 | — | Review |
 
 Status possíveis: `Todo` → `In progress` → `Review` → `Done` (ou `Blocked`, com motivo; `Superseded`, com a SPEC que substitui).
 
 ## Ordem sugerida
 `000 → 001 → 002 → 003 → 004 → 007 → 008 → 009 → 005 (stone, ore) → 011 → 013` (**MVP**)
-`→ 016 → 017 → 018 → 019 → 020 → 021 → 022 → 023 → 024 → 025 → 026 → 027 → 028 → 029 → 030 → 031 → 010 → 032 → 033 → 034 → 012 → 014 → 015` (a 022 substitui a 005 e a 006)
+`→ 016 → 017 → 018 → 019 → 020 → 021 → 022 → 023 → 024 → 025 → 026 → 027 → 028 → 029 → 030 → 031 → 010 → 032 → 033 → 034 → 035 → 012 → 014 → 015` (a 022 substitui a 005 e a 006)
 
 ## Template
 

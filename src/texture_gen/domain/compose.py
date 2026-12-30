@@ -424,6 +424,48 @@ class Coat(DomainModel):
     )
 
 
+class Web(DomainModel):
+    """A skin stretched between ribs: wings, fins, leaves, sails, crests (SPEC-035)."""
+
+    type: Literal["web"] = Field(default="web", description="Shape kind.")
+    ribs: tuple[Annotated[tuple[PixelPoint, ...], Field(min_length=2)], ...] = Field(
+        min_length=2,
+        description=(
+            "The ribs, each beside the next one, as pixels from its root to its tip: "
+            "[[[0, 2], [12, 0]], [[0, 4], [13, 7]], [[0, 6], [9, 13]]]. 3 or more pixels bend it."
+        ),
+    )
+    tones: str = Field(
+        min_length=1,
+        description=(
+            "The skin from the roots to the outer edge, in characters of 'legend'. '.' paints "
+            "nothing: '..d' only darkens the edge."
+        ),
+    )
+    rib: str = Field(
+        default="",
+        description="The ribs from root to tip, in characters of 'legend'. Empty: no line.",
+    )
+    dip: Share = Field(
+        default=0.25,
+        description="How far the edge comes in between two tips: 0 straight, 1 up to the roots.",
+    )
+    edge: Literal["smooth", "ragged"] = Field(
+        default="smooth", description="'ragged': an old, torn edge."
+    )
+
+    @field_validator("ribs")
+    @classmethod
+    def _ribs_have_length(
+        cls, ribs: tuple[tuple[PixelPoint, ...], ...]
+    ) -> tuple[tuple[PixelPoint, ...], ...]:
+        for index, rib in enumerate(ribs):
+            if len(set(rib)) == 1:
+                msg = f"ribs[{index}] is a single pixel: write its root and its tip"
+                raise ValueError(msg)
+        return ribs
+
+
 Shape = Annotated[
     Fill
     | Rect
@@ -435,11 +477,12 @@ Shape = Annotated[
     | Grid
     | Band
     | Taper
+    | Web
     | Coat
     | SpriteShape,
     Field(discriminator="type"),
 ]
-Drawing = Grid | Band | Taper | Coat
+Drawing = Grid | Band | Taper | Web | Coat
 """Shapes written with characters of ``compose.legend``."""
 
 
@@ -452,6 +495,8 @@ def drawing_text(shape: Drawing) -> tuple[str, ...]:
             return shape.sections
         case Taper():
             return (shape.section, shape.outline or "")
+        case Web():
+            return (shape.tones, shape.rib)
         case Coat():
             return (shape.tones,)
 
@@ -465,6 +510,8 @@ def _place(shape: Drawing, text: int, character: int) -> str:
             return f"section {text}, character {character}"
         case Taper():
             return f"'{('section', 'outline')[text]}', character {character}"
+        case Web():
+            return f"'{('tones', 'rib')[text]}', character {character}"
         case Coat():
             return f"'tones', character {character}"
 
@@ -477,7 +524,7 @@ class LayerSpec(DomainModel):
         description=(
             "What to paint, by 'type': 'grid' (free drawing, one character per pixel), 'band' (a "
             "cross-section along an axis: blades, handles), 'taper' (thickens and thins along an "
-            "axis: clubs, horns, bottles), 'coat' "
+            "axis: clubs, horns, bottles), 'web' (skin between ribs: wings, fins, leaves), 'coat' "
             "(with 'part': gradient, scales, plates or spots over all its faces at once), "
             "'sprite' (a ready-made drawing: imported pixel art or a game texture, to edit) or a "
             "shape filled with 'material': fill, rect, ellipse, polygon, line, pixels or region."
@@ -488,7 +535,7 @@ class LayerSpec(DomainModel):
         pattern=SNAKE_CASE,
         description=(
             "Name of a material in 'materials'. Required, except with 'erase' or a 'grid', "
-            "'band', 'taper', 'coat' or 'sprite' shape (they bring their colors)."
+            "'band', 'taper', 'web', 'coat' or 'sprite' shape (they bring their colors)."
         ),
     )
     shading: Literal["flat", "bevel", "dome"] = Field(
@@ -521,6 +568,13 @@ class LayerSpec(DomainModel):
     cube: NonNegativeInt | None = Field(
         default=None, description="With 'part': only this box of the part (default: all)."
     )
+    through: bool = Field(
+        default=False,
+        description=(
+            "With 'part' and one 'face': paint the opposite face too, turned over, as if the "
+            "drawing went through. For boxes with a side of 0: wings, fins, leaves."
+        ),
+    )
 
     @model_validator(mode="after")
     def _material_or_erase(self) -> Self:
@@ -552,6 +606,9 @@ class LayerSpec(DomainModel):
     def _face_needs_part(self) -> Self:
         if self.part is None and (self.face is not PartFace.ALL or self.cube is not None):
             msg = "'face' and 'cube' choose where on a part to paint: set 'part' too"
+            raise ValueError(msg)
+        if self.through and (self.part is None or self.face in (PartFace.ALL, PartFace.SIDES)):
+            msg = "'through' paints two opposite faces: set 'part' and one of the six in 'face'"
             raise ValueError(msg)
         return self
 
@@ -603,7 +660,7 @@ class ComposeSpec(DomainModel):
     legend: dict[LegendKey, LegendValue] = Field(
         default_factory=dict,
         description=(
-            "What each character of the 'grid', 'band', 'taper' and 'coat' layers "
+            "What each character of the 'grid', 'band', 'taper', 'web' and 'coat' layers "
             "paints: an exact color "
             "'#RRGGBB' ('#RRGGBBAA' for see-through pixels, e.g. '#7fd6ff66' for glass: they "
             "replace what is below, they do not mix with it), 'ref:N' (color group N of the "

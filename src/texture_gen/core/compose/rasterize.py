@@ -6,6 +6,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from texture_gen.core.compose.taper import taper_cells
+from texture_gen.core.compose.web import web_cells
 from texture_gen.core.reference import Clusters, fit_labels
 from texture_gen.domain.compose import (
     Band,
@@ -21,6 +22,7 @@ from texture_gen.domain.compose import (
     Region,
     Shape,
     Taper,
+    Web,
 )
 from texture_gen.domain.sprite import EMPTY_CELL, SpriteShape
 from texture_gen.errors import SpecError
@@ -148,7 +150,7 @@ def drawing_cells(shape: Drawing, height: int, width: int, mirror: str = "none")
     """The characters of a drawing on a ``height × width`` canvas (clipped to it).
 
     Args:
-        shape: The drawing: a grid, a band or a taper.
+        shape: The drawing: a grid, a band, a taper or a web.
         height: Canvas height.
         width: Canvas width.
         mirror: Also place the mirror image: ``'x'`` left-right, ``'y'`` top-bottom. Where both
@@ -164,6 +166,8 @@ def drawing_cells(shape: Drawing, height: int, width: int, mirror: str = "none")
             cells = _band_cells(shape, height, width)
         case Taper():
             cells = taper_cells(shape, height, width)
+        case Web():
+            cells = web_cells(shape, height, width)
         case Coat():
             msg = "a 'coat' goes around the boxes of a model: set 'part'"
             raise SpecError(msg)
@@ -219,6 +223,6 @@ def _geometry(shape: Shape, height: int, width: int) -> Mask:
                 if 0 <= x < width and 0 <= y < height:
                     mask[y, x] = True
             return mask
-        case Region() | Grid() | Band() | Taper() | Coat() | SpriteShape():
+        case Region() | Grid() | Band() | Taper() | Web() | Coat() | SpriteShape():
             msg = f"a {shape.type!r} shape is not drawn from geometry"
             raise SpecError(msg)
