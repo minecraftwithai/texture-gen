@@ -34,6 +34,7 @@ TOOLS = {
     "download_minecraft",
     "analyze_reference",
     "export_texture",
+    "get_chat_image",
     "import_model",
     "import_pixel_art",
     "list_models",

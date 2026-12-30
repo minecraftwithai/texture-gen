@@ -6,6 +6,7 @@ reads; tools that make a texture also return the preview sheet as a PNG image.
 
 import argparse
 import base64
+import io
 import json
 import os
 from collections.abc import Iterator, Sequence
@@ -16,10 +17,12 @@ from typing import Annotated, Any, Literal
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, ImageContent, TextContent
+from PIL import Image, ImageOps
 from pydantic import Field
 
-from texture_gen.adapters.mcp.paths import PathPolicy
+from texture_gen.adapters.mcp.paths import ENV_ALLOWED_DIRS, PathPolicy
 from texture_gen.application import TextureService
+from texture_gen.domain.chat import ChatImage
 from texture_gen.domain.export import ExportResult
 from texture_gen.domain.model import ModelImport, ModelSpec
 from texture_gen.domain.patch import PixelEdit
@@ -33,6 +36,8 @@ from texture_gen.domain.vanilla import VanillaTextureInfo
 from texture_gen.errors import TextureGenError
 
 SERVER_NAME = "texture-gen"
+CHAT_VIEW = 768
+"""Largest side of the copy of a pasted image shown to the model."""
 
 INSTRUCTIONS = """\
 Makes Minecraft (Java) textures that look like part of the game. You are the artist: you draw the
@@ -278,8 +283,54 @@ def _model_result(result: ModelImport) -> CallToolResult:
     )
 
 
+def _chat_result(found: ChatImage, policy: PathPolicy) -> CallToolResult:
+    if found.path is None:
+        usable = tuple(image for image in found.recent if _is_allowed(image.path, policy))
+        notes = found.notes
+        if len(usable) < len(found.recent):
+            notes = (*notes, f"some are outside the allowed folders ({ENV_ALLOWED_DIRS})")
+        found = found.model_copy(update={"recent": usable, "notes": notes})
+        text = found.model_dump_json(include={"recent", "notes"})
+        return CallToolResult(content=[TextContent(type="text", text=text)])
+    path = policy.check(found.path)
+    with Image.open(path) as opened:
+        view = ImageOps.exif_transpose(opened).convert("RGBA")
+    view.thumbnail((CHAT_VIEW, CHAT_VIEW))
+    buffer = io.BytesIO()
+    view.save(buffer, format="PNG")
+    image = base64.b64encode(buffer.getvalue()).decode("ascii")
+    text = found.model_dump_json(include={"path", "width", "height"})
+    return CallToolResult(
+        content=[
+            TextContent(type="text", text=text),
+            ImageContent(type="image", data=image, mime_type="image/png"),
+        ]
+    )
+
+
+def _is_allowed(path: Path, policy: PathPolicy) -> bool:
+    try:
+        policy.check(path)
+    except TextureGenError:
+        return False
+    return True
+
+
 def _add_image_tools(server: MCPServer, service: TextureService, policy: PathPolicy) -> None:
     """Tools that read the user's images."""
+
+    @server.tool(structured_output=False)
+    def get_chat_image() -> CallToolResult:
+        """Get the image the user just pasted in the chat, as a file for the other tools.
+
+        Call it right away when the user pastes an image: tools cannot see the conversation, but
+        the image is still copied on the user's computer. Check that the one returned is the one in
+        the conversation, then pass its 'path' to import_pixel_art, analyze_reference or
+        compose.reference. If nothing is copied (e.g. the file was dragged in), 'recent' lists the
+        images saved in the last day: pick by name and date, or ask the user. It never reads text.
+        """
+        with _tool_errors():
+            return _chat_result(service.chat_image(), policy)
 
     @server.tool(structured_output=False)
     def analyze_reference(

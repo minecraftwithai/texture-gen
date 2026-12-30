@@ -41,7 +41,7 @@ Arquitetura geral: [`../PLAN.md`](../PLAN.md).
 | [029](SPEC-029-animated-textures.md) | Texturas animadas | 3 | 016, 022, 026 | — | Review |
 | [030](SPEC-030-import-models.md) | Abrir modelos do Blockbench | 3 | 021, 025, 026 | — | Review |
 | [031](SPEC-031-hand-models.md) | Itens 3D para a mão | 3 | 021, 024, 030 | — | Review |
-| [032](SPEC-032-chat-images.md) | Imagens do Chat | 5 | 013, 025 | — | Todo |
+| [032](SPEC-032-chat-images.md) | Imagens do Chat | 5 | 013, 025 | — | Review |
 
 Status possíveis: `Todo` → `In progress` → `Review` → `Done` (ou `Blocked`, com motivo; `Superseded`, com a SPEC que substitui).
 

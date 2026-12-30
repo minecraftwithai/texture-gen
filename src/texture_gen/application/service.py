@@ -1,8 +1,10 @@
 """``TextureService``: the facade every adapter calls (CLI and MCP behave the same)."""
 
+import hashlib
 import json
 import os
 import re
+import tempfile
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
@@ -57,6 +59,7 @@ from texture_gen.core.validation import ValidationContext, validate
 from texture_gen.core.vanilla import color_counts
 from texture_gen.domain.animation import Animation, frame_compose
 from texture_gen.domain.catalog import PaletteInfo
+from texture_gen.domain.chat import ChatImage
 from texture_gen.domain.color import SNAKE_CASE
 from texture_gen.domain.export import ExportResult
 from texture_gen.domain.hand import HeldModel
@@ -74,6 +77,12 @@ from texture_gen.domain.vanilla import (
     VanillaTextureList,
 )
 from texture_gen.errors import ExportError, GenerationError, SpecError
+from texture_gen.infra.clipboard import (
+    Clipboard,
+    ClipboardUnavailableError,
+    image_folders,
+    recent_images,
+)
 from texture_gen.infra.exporter import AssetsExporter
 from texture_gen.infra.image_io import load_image, save_gif, save_png
 from texture_gen.infra.rembg_remover import RembgRemover
@@ -98,6 +107,8 @@ VANILLA_PREVIEWS = "_vanilla"
 """Subfolder of the work dir with the previews of vanilla textures."""
 SPRITES = "_sprites"
 """Subfolder of the work dir with the imported drawings (SPEC-025)."""
+IMAGES = "_images"
+"""Subfolder of the work dir with the images taken from the chat (SPEC-032)."""
 MODELS = "_models"
 """Subfolder of the work dir with the imported Blockbench models (SPEC-030)."""
 ANY_MOD = "modid"
@@ -211,6 +222,7 @@ class TextureService:
         workdir: Path = DEFAULT_WORKDIR,
         exporter: Exporter | None = None,
         vanilla: VanillaLibrary | None = None,
+        clipboard: Clipboard | None = None,
     ) -> None:
         """Create the service.
 
@@ -218,10 +230,12 @@ class TextureService:
             workdir: Folder that receives one subfolder per texture.
             exporter: Writes into a mod's assets; by default the one of SPEC-010.
             vanilla: The user's Minecraft textures; by default found from the environment.
+            clipboard: Where the images pasted in the chat are taken from.
         """
         self._workdir = Path(workdir)
         self._exporter = exporter or AssetsExporter()
         self._vanilla = vanilla or VanillaLibrary.from_env(os.environ)
+        self._clipboard = clipboard or Clipboard()
 
     def generate(self, spec: TextureSpec) -> TextureResult:
         """Make the texture described by ``spec`` and write its files.
@@ -529,6 +543,49 @@ class TextureService:
         for sprite in sprites:
             _write_text(folder / f"{sprite.name}.json", sprite.model_dump_json(indent=2) + "\n")
         return SpriteImport(sprites=sprites, preview_path=preview)
+
+    def chat_image(self) -> ChatImage:
+        """The image the user just copied to paste it in the chat (SPEC-032).
+
+        A chat does not give its images to the tools, but whoever pastes an image copied it
+        before, so it is still in the clipboard. It is saved in ``<workdir>/_images/``, by its
+        content: the same image is the same file. A copied file is used where it is. Without an
+        image, the ones saved in the last day are listed (names, sizes and dates only).
+
+        Raises:
+            ReferenceImageError: The copied image is too large or damaged.
+        """
+        notes = []
+        try:
+            copied = self._clipboard.read()
+        except ClipboardUnavailableError as exc:
+            copied, notes = None, [str(exc)]
+        if copied is None:
+            recent = tuple(recent_images(image_folders(Path.home())))
+            asked = "ask the user to copy the image again (Ctrl+C) or to save it and tell its path"
+            notes.append(
+                f"no image is copied: if it is one of 'recent', use its path; else {asked}"
+                if recent
+                else f"no image is copied and none was saved in the last day: {asked}"
+            )
+            return ChatImage(recent=recent, notes=tuple(notes))
+        path = copied.file
+        if copied.data is not None:
+            path = self._keep_image(copied.data)
+        assert path is not None
+        height, width = load_image(path).shape[:2]
+        return ChatImage(path=path, width=width, height=height)
+
+    def _keep_image(self, data: bytes) -> Path:
+        folder = self._workdir / IMAGES
+        folder.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=folder, suffix=".part", delete_on_close=False) as raw:
+            raw.write(data)
+            raw.close()
+            img = load_image(Path(raw.name))
+        path = folder / f"chat_{hashlib.sha256(img.tobytes()).hexdigest()[:8]}.png"
+        save_png(img, path)
+        return path
 
     def export(self, result: TextureResult, export: ExportSpec) -> ExportResult:
         """Write a generated texture into a mod's assets (SPEC-010).
