@@ -150,6 +150,81 @@ A layer: `{"shape": {"type": "sprite", "name": "ogre_club", "straighten": true}}
   on the 8 px grid of the preview.
 - The result has a `.bbmodel` with the texture on it, to animate or edit in Blockbench.
 
+### Mobs with tails, wings, many legs: linked parts
+
+Write one link, one wing or one leg; the tool writes the others and works out where they end up.
+
+- `parent`: the part follows the turns of another. `at` puts its joint, measured from the joint of the
+  parent; its boxes are then measured from its own joint (`[0, 0, 0]` is the joint).
+- `repeat`: `{"count": 7, "step": [0, 0, 7], "rotation": [6, 0, 0], "end_scale": 0.3}` is a chain that
+  bends and gets thin. Boxes 1 or 2 px longer than the step leave no gap when it bends. With
+  `"linked": false` the copies stand side by side: a row of spikes (`step`), a ring of legs (`rotation`).
+- What has a repeated part as `parent` goes on the tip of the chain, or on every copy of a row.
+- `mirror_as: "left_wing"` makes the other side, with the same texture.
+- A layer with `part: "tail"` paints every link; `tail_3` only that one. The `.bbmodel` keeps the links.
+
+### Skin all around: `coat`
+
+One layer over every face of a part, going on around the corners and from link to link. Use it for the
+skin, fur, armor, bark or stone; then eyes, mouth, marks and highlights with grids, by hand.
+
+- `gradient`: `tones` from start to end, `toward` down by default. Dark back to light flank: `"kdml"`.
+- A light belly is a gradient with an `area`: `{"y": [0, 0.3]}` (y 0 is the lowest, z 0 the front).
+- `scales`, `plates`, `spots`: `tones` from the edge to the middle. `.` leaves what is below:
+  `"k.."` draws only the rims of the scales. `size` 5 to 8 reads well; `mirror: "x"` for animals.
+- `span: "group"` runs a gradient along a whole tail. Glowing dots: a character whose material is
+  `emissive`.
+- Two or three coats per part are enough. Leave calm areas: a pattern everywhere hides the face.
+
+### Wings, fins, leaves: `web` on a flat box
+
+A box with a side of 0 is a blade. Say where the ribs are, from root to tip, each beside the next one;
+the skin is stretched between them. `dip` bends the edge in, `"edge": "ragged"` tears it. With
+`"through": true` the other face gets the same drawing. On `top` of a wing to the mob's right, column 0
+is the tip side and row 0 the back; on `left`, column 0 is the front; on `right`, the back.
+
+```json
+{"name": "reef_wyrm", "kind": "entity", "mode": "compose", "compose": {
+ "model": {"parts": [
+  {"name": "body", "pivot": [0, 14, 0], "cubes": [{"origin": [-6, 8, -8], "size": [12, 12, 16]}]},
+  {"name": "head", "parent": "body", "at": [0, 1, -8], "rotation": [-8, 0, 0],
+   "cubes": [{"origin": [-7, -6, -14], "size": [14, 12, 14]}]},
+  {"name": "horn", "parent": "head", "at": [5, 5, -3], "rotation": [50, 0, 0], "mirror_as": "left_horn",
+   "cubes": [{"origin": [-1.5, -1, -1.5], "size": [3, 6, 3]}], "repeat": {"count": 3,
+   "step": [0, 5, 0], "rotation": [14, 0, 0], "end_scale": 0.4}},
+  {"name": "tail", "parent": "body", "at": [0, 0, 7], "cubes": [{"origin": [-5, -5, 0],
+   "size": [10, 10, 9]}], "repeat": {"count": 7, "step": [0, 0, 7], "rotation": [5, 0, 0],
+   "end_scale": 0.3}},
+  {"name": "wing", "parent": "body", "at": [5, 5, -6], "rotation": [0, 0, 20],
+   "mirror_as": "left_wing", "cubes": [{"origin": [0, 0, 0], "size": [30, 0, 22]}]}]},
+ "legend": {"k": "#14202b", "d": "#22394a", "m": "#345a6b", "l": "#4f8590", "w": "#cfd6b4",
+  "v": "#a9b394", "b": "#d8cfa6", "t": "#fff6cf", "r": "#3a1420", "e": "glow"},
+ "materials": {"glow": {"color": "#7ff5e0", "shades": 1, "emissive": true}},
+ "layers": [
+  {"part": "body", "shape": {"type": "coat", "pattern": "gradient", "tones": "kdml"}},
+  {"part": "body", "mirror": "x", "shape": {"type": "coat", "pattern": "scales", "tones": "k..",
+   "toward": "back", "size": 6}},
+  {"part": "body", "shape": {"type": "coat", "pattern": "gradient", "tones": "vw",
+   "area": {"y": [0, 0.3]}}},
+  {"part": "tail", "shape": {"type": "coat", "pattern": "gradient", "tones": "kdml"}},
+  {"part": "tail", "shape": {"type": "coat", "pattern": "gradient", "tones": "vw",
+   "area": {"y": [0, 0.3]}}},
+  {"part": "tail", "mirror": "x", "shape": {"type": "coat", "pattern": "spots", "tones": "e",
+   "size": 1.5, "spacing": 6, "area": {"y": [0.45, 0.6]}}},
+  {"part": "head", "shape": {"type": "coat", "pattern": "gradient", "tones": "kdml"}},
+  {"part": "head", "shape": {"type": "coat", "pattern": "gradient", "tones": "vw",
+   "area": {"y": [0, 0.25]}}},
+  {"part": "horn", "shape": {"type": "coat", "pattern": "gradient", "tones": "vbt", "toward": "up",
+   "span": "group", "edge": "straight"}},
+  {"part": "head", "face": "front", "mirror": "x", "shape": {"type": "grid", "x": 1, "y": 2, "rows": [
+   "kk....", "kekk..", ".keek.", "..kk..", "......", "rrrrrr", "rtrrtr", "vtvvtv"]}},
+  {"part": "head", "face": "left", "through": true, "shape": {"type": "grid", "x": 0, "y": 3, "rows": [
+   "kkkk....", "keek....", ".kk.....", "........", "rrrrrrr.", "trrtrr..", "tvvtv..."]}},
+  {"part": "wing", "face": "top", "through": true, "shape": {"type": "web", "tones": "dmm",
+   "rib": "bbt", "dip": 0.3, "ribs": [[[29, 19], [15, 21], [1, 18]], [[29, 19], [5, 8]],
+   [[29, 19], [17, 1]], [[29, 19], [27, 7]]]}}]}}
+```
+
 ### A ready-made 3D model: `import_model`
 
 The user has a `.bbmodel` (theirs, or one you made before)? Open it with `import_model`; never

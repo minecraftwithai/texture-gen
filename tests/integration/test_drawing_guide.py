@@ -37,7 +37,8 @@ def _instruction_specs() -> list[dict[str, Any]]:
 def test_guide_examples_work(service: TextureService) -> None:
     blocks = re.findall(r"```json\n(.*?)```", service.drawing_guide(), flags=re.DOTALL)
     specs = [TextureSpec.model_validate_json(block) for block in blocks]
-    assert [str(spec.kind) for spec in specs] == ["item", "item", "block", "item", "item", "entity"]
+    kinds = ["item", "item", "block", "item", "item", "entity", "entity"]
+    assert sorted(str(spec.kind) for spec in specs) == sorted(kinds)
     for spec in specs:
         assert spec.compose is not None
         assert spec.compose.is_drawn or spec.compose.model is not None
