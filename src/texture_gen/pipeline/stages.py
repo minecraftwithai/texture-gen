@@ -20,6 +20,7 @@ from texture_gen.core.compose import (
 from texture_gen.core.downscale import get_downscaler
 from texture_gen.core.generators import run_generator
 from texture_gen.core.model import resolve_model
+from texture_gen.core.patch import apply_patch
 from texture_gen.core.postprocess import (
     OutlineMode,
     apply_light,
@@ -405,6 +406,28 @@ class PostProcess:
         palette, faces = ctx.require_palette(), ctx.require_faces()
         processed = {face: self._process(img, ctx.spec, palette) for face, img in faces.items()}
         return replace(ctx, faces=processed)
+
+
+@dataclass(frozen=True)
+class ApplyEdits:
+    """Apply the pixel edits of ``spec.edits`` (SPEC-022), after everything else."""
+
+    name: str = "apply_edits"
+
+    def __call__(self, ctx: PipelineContext) -> PipelineContext:
+        """Edit every face that has edits.
+
+        Raises:
+            SpecError: Edits for a face the texture does not have, or off the canvas.
+        """
+        faces = dict(ctx.require_faces())
+        for face, edits in ctx.spec.edits.items():
+            if face not in faces:
+                known = ", ".join(f"'{name}'" for name in ordered_faces(faces))
+                msg = f"edits for face '{face}': this texture has: {known}"
+                raise SpecError(msg)
+            faces[face] = apply_patch(faces[face], edits)
+        return replace(ctx, faces=faces)
 
 
 def _main_face[T](faces: Mapping[Face, T]) -> Face:

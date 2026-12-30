@@ -6,6 +6,7 @@ from texture_gen.pipeline.pipeline import Pipeline
 from texture_gen.pipeline.stage import Stage
 from texture_gen.pipeline.stages import (
     AnalyzeReference,
+    ApplyEdits,
     Compose,
     Downscale,
     Generate,
@@ -26,6 +27,11 @@ from texture_gen.pipeline.stages import (
 
 def _review() -> tuple[Stage, ...]:
     return Validate(), RenderPreview()
+
+
+def _finish(spec: TextureSpec) -> tuple[Stage, ...]:
+    """The last stages of a new texture: its saved pixel edits, if any, then the review."""
+    return (ApplyEdits(), *_review()) if spec.edits else _review()
 
 
 def _palette(spec: TextureSpec, load_image: ImageLoader) -> tuple[Stage, ...]:
@@ -51,6 +57,8 @@ def build_pipeline(
     - compose+entity: the same on the model's atlas (SPEC-020), post only clamps; the preview
       adds the model in 3D
 
+    With ``spec.edits``, the pixel edits are applied right before validate (SPEC-022).
+
     Args:
         spec: The resolved spec (see :func:`resolve_spec`).
         load_image: Reads the reference image (I/O stays in the application).
@@ -60,7 +68,7 @@ def build_pipeline(
         The pipeline; run it on :func:`start_context`.
     """
     if spec.mode is Mode.VANILLA:
-        return Pipeline((LoadVanilla(load_vanilla), Recolor(), *_review()))
+        return Pipeline((LoadVanilla(load_vanilla), Recolor(), *_finish(spec)))
     if spec.mode is Mode.COMPOSE:
         post = (
             PostProcess(clamp_only=True)
@@ -68,7 +76,7 @@ def build_pipeline(
             else PostProcess(light=False, seamless=True)
         )
         made = (Compose(load_vanilla), post)
-        return Pipeline((*_palette(spec, load_image), *made, *_review()))
+        return Pipeline((*_palette(spec, load_image), *made, *_finish(spec)))
     make: tuple[Stage, ...]
     match spec.mode, spec.kind:
         case Mode.REFERENCE, TextureKind.ITEM:
@@ -79,7 +87,7 @@ def build_pipeline(
             make = (Generate(), PostProcess(light=False))
         case _:
             make = (RasterizeShape(), PostProcess())
-    return Pipeline((*_palette(spec, load_image), *make, *_review()))
+    return Pipeline((*_palette(spec, load_image), *make, *_finish(spec)))
 
 
 def build_review_pipeline(

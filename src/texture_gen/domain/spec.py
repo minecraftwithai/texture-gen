@@ -13,6 +13,7 @@ from pydantic import Field, ValidationInfo, field_validator, model_validator
 from texture_gen.domain.base import DomainModel
 from texture_gen.domain.color import SNAKE_CASE, Color, PaletteSpec
 from texture_gen.domain.compose import ComposeSpec
+from texture_gen.domain.patch import PixelEdit
 from texture_gen.domain.types import Face, LightDirection, Mode, TextureKind
 from texture_gen.domain.vanilla import ENTITY_PREFIX, VanillaSpec
 
@@ -264,6 +265,14 @@ class TextureSpec(DomainModel):
         description="Item shape. Required when kind='item' and mode='describe'.",
     )
     post: PostSpec = Field(default_factory=PostSpec, description="Post-processing.")
+    edits: dict[Face, tuple[PixelEdit, ...]] = Field(
+        default_factory=dict,
+        description=(
+            "Pixel edits per face ('all' for items, mobs and one-drawing blocks), applied after "
+            "the post-processing, in order. patch_texture adds to them; leave them out of a new "
+            "spec to drop the edits."
+        ),
+    )
     export: ExportSpec | None = Field(
         default=None, description="Export to a mod's assets. Null: only write to the work dir."
     )

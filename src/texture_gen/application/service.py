@@ -168,6 +168,8 @@ class TextureService:
     ) -> TextureResult:
         """Edit pixels of a generated texture, then refresh its preview, report and spec file.
 
+        The edits are added to ``edits`` in the spec file, so generating it again keeps them.
+
         Args:
             texture: A face PNG made by :meth:`generate` (it is overwritten).
             edits: Pixel edits, applied in order.
@@ -187,6 +189,8 @@ class TextureService:
         face = self._face_of(texture, paths)
         faces = {key: _read_texture(path) for key, path in paths.items()}
         faces[face] = apply_patch(faces[face], edits)
+        saved = (*resolved.edits.get(face, ()), *edits)
+        resolved = resolved.model_copy(update={"edits": {**resolved.edits, face: saved}})
         start = replace(start_context(resolved), faces=faces)
         review = build_review_pipeline(
             resolved, load_image=load_image, load_vanilla=self._vanilla.read_texture

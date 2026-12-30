@@ -66,9 +66,13 @@ class TextureFiles:
 
 
 def spec_json(spec: TextureSpec) -> str:
-    """The spec as stable JSON (sorted keys, indent 2, final newline)."""
+    """The spec as stable JSON: fields in declaration order, indent 2, final newline.
+
+    Names keep the order they were written in: the order of the materials breaks ties when
+    outlining, so sorting them would not reproduce the texture (SPEC-022).
+    """
     data: Mapping[str, object] = spec.model_dump(mode="json")
-    return json.dumps(data, sort_keys=True, indent=2, ensure_ascii=False) + "\n"
+    return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 
 
 def sidecar_candidates(texture: Path) -> list[Path]:
