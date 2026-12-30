@@ -1,6 +1,6 @@
 # SPEC-023 — Faixas calculadas e comparação com o jogo
 
-- **Status:** Review
+- **Status:** Done
 - **Fase:** 3
 - **Depende de:** SPEC-022
 - **Pacotes afetados:** `src/texture_gen/domain/` (`compose.py`, `spec.py`), `src/texture_gen/core/` (`compose/`, `preview/`),
