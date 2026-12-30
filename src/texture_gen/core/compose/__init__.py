@@ -30,7 +30,7 @@ from texture_gen.core.compose.paint import (
     shading_offsets,
     vanilla_patterns,
 )
-from texture_gen.core.compose.rasterize import grid_cells, rasterize
+from texture_gen.core.compose.rasterize import drawing_cells, rasterize
 
 __all__ = [
     "NO_MATERIAL",
@@ -40,8 +40,8 @@ __all__ = [
     "compose",
     "compose_maps",
     "compose_palette",
+    "drawing_cells",
     "emissive_layer",
-    "grid_cells",
     "layer_mask",
     "layer_pieces",
     "layer_strokes",

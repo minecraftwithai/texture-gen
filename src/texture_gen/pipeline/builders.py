@@ -10,6 +10,7 @@ from texture_gen.pipeline.stages import (
     Compose,
     Downscale,
     ImageLoader,
+    LoadComparison,
     LoadReference,
     LoadVanilla,
     PostProcess,
@@ -23,13 +24,16 @@ from texture_gen.pipeline.stages import (
 )
 
 
-def _review() -> tuple[Stage, ...]:
+def _review(spec: TextureSpec, load_vanilla: VanillaLoader) -> tuple[Stage, ...]:
+    if spec.compare_with is not None:
+        return Validate(), LoadComparison(load_vanilla), RenderPreview()
     return Validate(), RenderPreview()
 
 
-def _finish(spec: TextureSpec) -> tuple[Stage, ...]:
+def _finish(spec: TextureSpec, load_vanilla: VanillaLoader) -> tuple[Stage, ...]:
     """The last stages of a new texture: its saved pixel edits, if any, then the review."""
-    return (ApplyEdits(), *_review()) if spec.edits else _review()
+    review = _review(spec, load_vanilla)
+    return (ApplyEdits(), *review) if spec.edits else review
 
 
 def _palette(spec: TextureSpec, load_image: ImageLoader) -> tuple[Stage, ...]:
@@ -58,13 +62,13 @@ def build_pipeline(
     Args:
         spec: The resolved spec (see :func:`resolve_spec`).
         load_image: Reads the reference image (I/O stays in the application).
-        load_vanilla: Reads vanilla textures (mode='vanilla').
+        load_vanilla: Reads vanilla textures (mode='vanilla' and ``compare_with``).
 
     Returns:
         The pipeline; run it on :func:`start_context`.
     """
     if spec.mode is Mode.VANILLA:
-        return Pipeline((LoadVanilla(load_vanilla), Recolor(), *_finish(spec)))
+        return Pipeline((LoadVanilla(load_vanilla), Recolor(), *_finish(spec, load_vanilla)))
     if spec.mode is Mode.COMPOSE:
         post = (
             PostProcess(clamp_only=True)
@@ -72,9 +76,9 @@ def build_pipeline(
             else PostProcess(light=False, seamless=True)
         )
         made = (Compose(load_vanilla), post)
-        return Pipeline((*_palette(spec, load_image), *made, *_finish(spec)))
+        return Pipeline((*_palette(spec, load_image), *made, *_finish(spec, load_vanilla)))
     make = (Downscale(), PostProcess(seamless=spec.kind is TextureKind.BLOCK))
-    return Pipeline((*_palette(spec, load_image), *make, *_finish(spec)))
+    return Pipeline((*_palette(spec, load_image), *make, *_finish(spec, load_vanilla)))
 
 
 def build_review_pipeline(
@@ -88,11 +92,11 @@ def build_review_pipeline(
     Args:
         spec: The resolved spec of the texture.
         load_image: Reads the reference image, when the palette is extracted from it.
-        load_vanilla: Reads vanilla textures (mode='vanilla').
+        load_vanilla: Reads vanilla textures (mode='vanilla' and ``compare_with``).
 
     Returns:
         The pipeline; run it on a context whose ``faces`` are set.
     """
     if spec.mode is Mode.VANILLA:
-        return Pipeline((LoadVanilla(load_vanilla), *_review()))
-    return Pipeline((*_palette(spec, load_image), *_review()))
+        return Pipeline((LoadVanilla(load_vanilla), *_review(spec, load_vanilla)))
+    return Pipeline((*_palette(spec, load_image), *_review(spec, load_vanilla)))

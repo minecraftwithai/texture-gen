@@ -33,6 +33,7 @@ from texture_gen.core.preview import (
     comparison_row,
     compose_sheet,
     entity_panels,
+    game_row,
     item_panels,
     upscale,
 )
@@ -445,10 +446,28 @@ def reference_row(reference: RGBAImage, result: RGBAImage) -> list[Panel]:
 
 
 @dataclass(frozen=True)
+class LoadComparison:
+    """Load the game texture of ``compare_with`` for the preview (SPEC-023)."""
+
+    load: VanillaLoader
+    name: str = "load_comparison"
+
+    def __call__(self, ctx: PipelineContext) -> PipelineContext:
+        """Read it from the version the spec uses, or the newest installed."""
+        spec = ctx.spec
+        if spec.compare_with is None:
+            return ctx
+        source = spec.compose or spec.vanilla
+        version = source.version if source is not None else None
+        return replace(ctx, comparison=self.load(spec.compare_with, version))
+
+
+@dataclass(frozen=True)
 class RenderPreview:
     """Compose the preview sheet (SPEC-009): item, block or entity sheet (SPEC-017).
 
-    In mode='vanilla' a last row shows the vanilla texture next to the result.
+    In mode='vanilla' a last row shows the vanilla texture next to the result; with
+    ``compare_with``, another one shows the game texture to judge it against.
     """
 
     name: str = "render_preview"
@@ -476,4 +495,7 @@ class RenderPreview:
                     main, model, 0.0, 0.0, model_scale(model, REFERENCE_PANEL_SIDE)
                 )
             rows.append(reference_row(ctx.source, result))
+        if ctx.comparison is not None:
+            tiled = ctx.spec.kind is TextureKind.BLOCK
+            rows.append(game_row(main, ctx.comparison, tiled=tiled))
         return replace(ctx, preview=compose_sheet(rows))

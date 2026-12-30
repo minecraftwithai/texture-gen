@@ -25,6 +25,7 @@ from texture_gen.core.preview.sheet import (
     compose_sheet,
     entity_panels,
     entity_sheet,
+    game_row,
     item_panels,
     item_sheet,
 )
@@ -54,6 +55,7 @@ __all__ = [
     "compose_sheet",
     "entity_panels",
     "entity_sheet",
+    "game_row",
     "inventory_slot",
     "iso_cube",
     "item_panels",

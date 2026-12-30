@@ -18,6 +18,7 @@ from texture_gen.domain.types import Face, LightDirection, Mode, TextureKind
 from texture_gen.domain.vanilla import ENTITY_PREFIX, VanillaSpec
 
 MODID_PATTERN = r"^[a-z0-9_.-]+$"
+COMPARE_PATTERN = r"^(block|item)/[a-z0-9_]+(/[a-z0-9_]+)*$"
 _REMOVED_MODE = "describe"
 _REMOVED_FIELDS = ("faces", "shape")
 
@@ -89,7 +90,7 @@ class PostSpec(DomainModel):
         default="auto",
         description=(
             "Make the texture tile without seams. 'auto': seamless for blocks only, and off when "
-            "the texture is drawn with a 'grid' layer (it stays as written)."
+            "the texture is drawn with 'grid' or 'band' layers (it stays as written)."
         ),
     )
     light_direction: LightDirection = Field(
@@ -106,7 +107,7 @@ class PostSpec(DomainModel):
         description=(
             "Item outline. 'darken_base': darkest shade of the inner neighbor; 'single': "
             "'outline_color'. 'auto': 'darken_base' for items; 'none' for blocks and for "
-            "textures drawn with a 'grid' layer."
+            "textures drawn with 'grid' or 'band' layers."
         ),
     )
     outline_color: Color | None = Field(
@@ -118,7 +119,7 @@ class PostSpec(DomainModel):
         default="auto",
         description=(
             "Recolor isolated pixels to match their neighbors. 'auto': on, except for textures "
-            "drawn with a 'grid' layer."
+            "drawn with 'grid' or 'band' layers."
         ),
     )
     clamp: bool = Field(
@@ -211,6 +212,15 @@ class TextureSpec(DomainModel):
     )
     palette: PaletteSpec = Field(default_factory=PaletteSpec, description="Allowed colors.")
     post: PostSpec = Field(default_factory=PostSpec, description="Post-processing.")
+    compare_with: str | None = Field(
+        default=None,
+        pattern=COMPARE_PATTERN,
+        description=(
+            "Game texture to show next to the result in the preview, e.g. 'item/netherite_sword' "
+            "or 'block/obsidian': judge the style, size and contrast against it. It does not "
+            "change the texture. Items and blocks only; needs the user's Minecraft."
+        ),
+    )
     edits: dict[Face, tuple[PixelEdit, ...]] = Field(
         default_factory=dict,
         description=(
@@ -289,6 +299,14 @@ class TextureSpec(DomainModel):
             _check_entity_prefix("texture", value.texture, kind)
             if value.base is not None:
                 _check_entity_prefix("base", value.base, kind)
+        return value
+
+    @field_validator("compare_with")
+    @classmethod
+    def _compare_is_not_for_entities(cls, value: str | None, info: ValidationInfo) -> str | None:
+        if value is not None and info.data.get("kind") is TextureKind.ENTITY:
+            msg = "'compare_with' is only for items and blocks: the 3D views show a mob"
+            raise ValueError(msg)
         return value
 
     @field_validator("compose")

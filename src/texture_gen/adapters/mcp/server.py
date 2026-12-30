@@ -47,6 +47,12 @@ Two ways, pick by what the user wants:
       "klwlbbdk", "kllbbbdk", "klbbbddk", "kbbbdddk", ".kbdddk.", "..kkkk.."]}}]}}
      Every row has the same width; a full face is 16 rows of 16. It comes out as written: no
      outline, seam or orphan retouching unless 'post' asks for it.
+   - Long or slanted things (blade, handle, rod): a 'band' layer carries a cross-section along an
+     axis, with exact steps and a beveled tip; add a grid on top for the rest. A blade:
+     {"type": "band", "start": [5, 10], "end": [15, 0], "sections": ["klbdk"], "tip": 3}
+     'sections' is what a column reads, top to bottom, in legend characters.
+   - Set "compare_with": "item/diamond_sword" (the closest game texture) to see both side by side
+     in the preview, large and at inventory size.
    - A block whose faces differ: compose.faces {"top": [layers], "side": [layers], ...} instead of
      compose.layers.
    - Materials and shapes help with backgrounds and large areas:
@@ -57,7 +63,9 @@ Two ways, pick by what the user wants:
      height}, ellipse {cx, cy, rx, ry}, polygon {points}, line {points, width}, pixels {points};
      shading 'bevel' or 'dome' lights the top left. A legend character can name a material too.
      Layers paint in order; mirror 'x' repeats a layer mirrored; erase: true cuts holes.
-   - From the user's image: call analyze_reference first; it numbers the image's color groups
+   - From the user's image: measure its proportions (share of the length and width of each part)
+     and turn them into pixels; size 32 when the features do not fit in 16. Call
+     analyze_reference first; it numbers the image's color groups
      (ref:0 = largest) and shows them. Then set compose.reference {"path": ..., "colors": N} and
      use "ref:N" in the legend or as a material color. {"type": "region", "colors": [N, ...]}
      shapes give the image's parts, fitted to the canvas or to an optional box x/y/width/height:
@@ -96,9 +104,9 @@ user. For a few pixels use patch_texture: the edits are kept in the saved spec (
 spec without them drops them. The PNGs are in the work dir (texture_paths); copy them into
 assets/<modid>/textures/.
 
-Style: 16x16, light from the top left, 2 to 4 shades per material with a hue shift, item outline
-darker than the base color (never pure black), readable silhouette, pixels in clusters and not in
-noise, blocks that tile.
+Style: 16x16, light from the top left, 2 to 4 shades per material with a hue shift, item edges
+lighter on the top left and darkest on the bottom right (never one black outline), readable
+silhouette, pixels in clusters and not in noise, blocks that tile.
 """
 
 type Size = Literal[16, 32, 64]

@@ -12,10 +12,14 @@ Write down for yourself, from the user's words and images:
 | **What makes it recognizable** | 2 or 3 features that must be readable in 16 pixels (a curved blade, a gold guard, a glowing crack). Everything else is optional. |
 | **Palette** | 2 to 4 tones per material, 6 to 12 colors in total. Colors the user names are used exactly. |
 | **View** | Items: flat, tools on the diagonal from the bottom left (handle) to the top right (head). Blocks: straight on. |
-| **Neighbors** | Which game texture sits next to it? Look at 1 or 2 with `get_vanilla_texture` for density, contrast and size. Take the style, never copy the drawing. |
+| **Size** | 16 is the game's size: prefer it. Use 32 when the features do not fit (a wide engraved blade, an ornate guard): a blurred 16 is worse than a clear 32. |
+| **Neighbors** | Which game texture sits next to it? Look at 1 or 2 with `get_vanilla_texture` for density, contrast and size. Take the style and the colors of the material (obsidian, blaze rod), never copy the drawing. |
 
 The description decides *what* it is; an image decides *how it looks*. With an image, call
-`analyze_reference` for its colors and use them in the legend (`ref:N`).
+`analyze_reference` for its colors and use them in the legend (`ref:N`), and **measure it**: how much
+of the length is blade, guard and handle, how wide is each one compared to the length. Turn those
+shares into pixels before drawing. From the corner (0, 31) to (31, 0) there are 32 steps: a handle
+of 30% takes 10 of them.
 Ask the user only about what changes the drawing and cannot be guessed.
 
 ## 2. Drawing, in this order
@@ -26,8 +30,9 @@ Ask the user only about what changes the drawing and cannot be guessed.
    darker on the bottom and right. Shade the form, not the border: bands parallel to the outline
    look flat.
 3. **Details.** The features from step 1, a highlight of 1 to 3 pixels, a crack, a rivet.
-4. **Edges.** Items: a 1 px outline drawn by you, in a very dark tone of the material next to it
-   (never pure black). Blocks: no outline around the canvas.
+4. **Edges.** Items have an edge 1 px wide in tones of the material next to it, and it is **not the
+   same all around**: a middle or light tone on the top left, the darkest one on the bottom right.
+   A uniform dark outline looks like a sticker. Blocks: no outline around the canvas.
 
 ## 3. Rules that make it look like Minecraft
 
@@ -56,7 +61,25 @@ Ask the user only about what changes the drawing and cannot be guessed.
 - Small change: `patch_texture` (it stays in the saved spec). Larger change: edit the rows and
   generate again; a new spec without `edits` drops the patches.
 
+### Long and slanted things: `band`
+
+A blade, handle, rod or beam is one cross-section carried along an axis. Counting it by hand on a
+diagonal goes wrong; a `band` layer does the counting and you still choose every color:
+
+- `sections`: what one **column** reads from top to bottom, light side first. `"plwlkdddkpmdk"` is
+  edge, bevel, groove, recessed panel, groove, bevel, dark edge. For a nearly vertical axis it is
+  one row, left to right.
+- Several sections are used in turn, one per pixel of advance from `start`: bands of a handle,
+  engravings, glints on the edge. Keep a change for 2 or 3 sections, or it becomes noise.
+- `tip`: length of the point at `end`. The edges follow it, like a real bevel.
+
+Put a `grid` on top for what is not regular: guard, gem, chips, pommel.
+
 ## 5. Looking at the preview (every time)
+
+- Set `"compare_with": "item/netherite_sword"` (or the closest game texture, `block/...` for a
+  block): the preview shows both side by side, large and at inventory size. Does yours belong in the
+  same game? Compare contrast, how dark the edges are, how busy it is.
 
 - At the real size (SLOT, TILE 3×3, CUBE or the 3D views), is it obvious what it is?
 - Is every feature the user asked for there, in the color they asked for?
@@ -145,6 +168,50 @@ them into the rock. Without the game installed, draw the stone too, with 3 or 4 
 A block whose faces differ (grass, a log, a furnace) uses `"faces": {"top": [...], "side": [...],
 "bottom": [...]}` in place of `layers`, with the same legend. Draw the edge where two faces meet
 so that it continues: the grass of `top` hangs over the first rows of `side`.
+
+### Item in 32×32: greatsword from a photo, with bands and a grid
+
+Measured on the photo: about 60% blade, a short wide guard, a thin handle. The colors come from the
+game's obsidian and blaze rod, plus three lighter tones for the edge. With the game installed, add
+`"compare_with": "item/netherite_sword"`.
+
+```json
+{
+  "name": "obsidian_greatsword", "kind": "item", "size": 32, "mode": "compose",
+  "compose": {
+    "legend": {
+      "k": "#06030b", "d": "#100c1c", "m": "#271e3d", "p": "#3b2754",
+      "l": "#5a4478", "w": "#8a76a8", "h": "#c4b6d8",
+      "1": "#953300", "2": "#bf5a00", "3": "#b36b19", "4": "#d8ae26",
+      "5": "#ffc100", "6": "#fff32d", "7": "#fff87e"
+    },
+    "layers": [
+      {"shape": {"type": "band", "start": [0, 31], "end": [9, 22],
+        "sections": ["34421", "36621", "37722", "35521"]}},
+      {"shape": {"type": "band", "start": [0, 31], "end": [1, 30], "sections": ["lwpmmkk"]}},
+      {"shape": {"type": "band", "start": [11, 20], "end": [30, 1], "tip": 6, "sections": [
+        "plwlkdddkpmdk", "plhlkmpdklpdk", "plhlkmmdklpdk", "plwlkddmkpmdk",
+        "plwlkdmmkpmdk", "pllpkdddkpmdk", "pllpkmddkpmdk"
+      ]}},
+      {"shape": {"type": "grid", "x": 6, "y": 13, "rows": [
+        "..........hw.",
+        ".........hkkl",
+        "lllll....wkkl",
+        "lwdpplll..llk",
+        "lwwdppppl....",
+        ".lwwdpppmm...",
+        ".lmwldpmmk...",
+        ".lpmlldmmk...",
+        ".lppmlldmmm..",
+        "..lpmdlpdmk..",
+        "...mmmdppdk..",
+        "....mkkkppk..",
+        "........mkk.."
+      ]}}
+    ]
+  }
+}
+```
 
 ### Mob: a face drawn on the creeper model
 

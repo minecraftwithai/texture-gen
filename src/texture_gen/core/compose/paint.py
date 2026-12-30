@@ -13,16 +13,18 @@ from texture_gen.core.compose.materials import (
     pattern_levels,
     vanilla_texture_of,
 )
-from texture_gen.core.compose.rasterize import Mask, grid_cells, rasterize
+from texture_gen.core.compose.rasterize import Mask, drawing_cells, rasterize
 from texture_gen.core.model.uv import Rect, target_rects
 from texture_gen.core.reference import Clusters
 from texture_gen.domain.color import Color, Palette
 from texture_gen.domain.compose import (
     EMPTY_CELL,
     ComposeSpec,
+    Drawing,
     Grid,
     LayerSpec,
     MaterialSpec,
+    drawing_text,
     ref_index,
 )
 from texture_gen.domain.model import CubeSpec, ModelSpec, PartFace
@@ -242,29 +244,31 @@ def _check_grid_fits(grid: Grid, width: int, height: int, where: str) -> None:
         raise SpecError(msg)
 
 
-def _grid_strokes(
+def _drawing_strokes(
     layer: LayerSpec,
-    grid: Grid,
+    drawing: Drawing,
     legend: Mapping[str, str],
     canvas: tuple[int, int],
     model: ModelSpec | None,
 ) -> list[Stroke]:
-    """One stroke per thing the characters of a grid layer paint (or a single erasing one)."""
+    """One stroke per thing the characters of a drawing paint (or a single erasing one)."""
     height, width = canvas
     if layer.part is None:
         targets: list[Rect] = [(0, 0, width, height)]
-        _check_grid_fits(grid, width, height, "the canvas")
+        if isinstance(drawing, Grid):
+            _check_grid_fits(drawing, width, height, "the canvas")
     else:
         targets = _target_faces(layer, model)
-        if layer.face is not PartFace.ALL:  # faces of different sizes: clipped to each
+        # 'all' has faces of different sizes: the drawing is clipped to each
+        if isinstance(drawing, Grid) and layer.face is not PartFace.ALL:
             where = f"face '{layer.face}' of part {layer.part!r}"
             for _, _, w, h in targets:
-                _check_grid_fits(grid, w, h, where)
-    placed = [(grid_cells(grid, rect[3], rect[2], layer.mirror), rect) for rect in targets]
+                _check_grid_fits(drawing, w, h, where)
+    placed = [(drawing_cells(drawing, rect[3], rect[2], layer.mirror), rect) for rect in targets]
     if layer.erase:
         return [Stroke(None, [_placed(c != EMPTY_CELL, r, height, width) for c, r in placed])]
     chars: dict[str, list[str]] = {}
-    for char in dict.fromkeys("".join(grid.rows)):
+    for char in dict.fromkeys("".join(drawing_text(drawing))):
         if char != EMPTY_CELL:
             chars.setdefault(legend[char], []).append(char)
     return [
@@ -280,7 +284,7 @@ def layer_strokes(
     reference: Clusters | None = None,
     model: ModelSpec | None = None,
 ) -> list[Stroke]:
-    """What a layer paints: one stroke for a shape, one per color or material for a grid.
+    """What a layer paints: one stroke for a shape, one per color or material for a drawing.
 
     Args:
         spec: The compose spec (its legend must be resolved).
@@ -292,9 +296,9 @@ def layer_strokes(
     Raises:
         SpecError: A grid that does not fit, or what :func:`layer_pieces` raises.
     """
-    if isinstance(layer.shape, Grid):
+    if isinstance(layer.shape, Drawing):
         legend = {key: _paint_name(paint) for key, paint in spec.legend.items()}
-        return _grid_strokes(layer, layer.shape, legend, canvas, model)
+        return _drawing_strokes(layer, layer.shape, legend, canvas, model)
     paint = None if layer.erase else layer.material
     return [Stroke(paint, layer_pieces(layer, *canvas, reference, model))]
 

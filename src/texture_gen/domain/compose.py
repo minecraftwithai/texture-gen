@@ -189,6 +189,23 @@ class Region(DomainModel):
         return self.x, self.y, self.width, self.height
 
 
+def _same_length(texts: tuple[str, ...], field: str, one: str, example: str) -> tuple[str, ...]:
+    """``texts`` if they all have the same length (at least 1), else an error listing the others."""
+    expected = Counter(len(text) for text in texts).most_common(1)[0][0]
+    if expected == 0:
+        msg = f"the {field} are empty: write one character per pixel, e.g. {example}"
+        raise ValueError(msg)
+    wrong = [
+        f"{field}[{index}] has {len(text)} characters"
+        for index, text in enumerate(texts)
+        if len(text) != expected
+    ]
+    if wrong:
+        msg = f"every {one} needs the same width: {', '.join(wrong)}, expected {expected}"
+        raise ValueError(msg)
+    return texts
+
+
 class Grid(DomainModel):
     """Free drawing: rows of text, one character per pixel, colored by ``compose.legend``.
 
@@ -210,19 +227,7 @@ class Grid(DomainModel):
     @classmethod
     def _same_width(cls, rows: tuple[str, ...]) -> tuple[str, ...]:
         """Miscounted rows are errors: padding them in silence would hide the mistake."""
-        expected = Counter(len(row) for row in rows).most_common(1)[0][0]
-        if expected == 0:
-            msg = "the rows are empty: write one character per pixel, e.g. ['.kk.', 'krrk']"
-            raise ValueError(msg)
-        wrong = [
-            f"rows[{index}] has {len(row)} characters"
-            for index, row in enumerate(rows)
-            if len(row) != expected
-        ]
-        if wrong:
-            msg = f"every row needs the same width: {', '.join(wrong)}, expected {expected}"
-            raise ValueError(msg)
-        return rows
+        return _same_length(rows, "rows", "row", "['.kk.', 'krrk']")
 
     @property
     def width(self) -> int:
@@ -235,9 +240,59 @@ class Grid(DomainModel):
         return len(self.rows)
 
 
+class Band(DomainModel):
+    """A cross-section carried along a straight axis: blades, handles, rods, beams (SPEC-023).
+
+    The section is what one column of the image reads from top to bottom, one character per
+    pixel (one row, left to right, when the axis is closer to vertical). Its middle is on the
+    axis, so the first character is on the side of the light.
+    """
+
+    type: Literal["band"] = Field(default="band", description="Shape kind.")
+    start: PixelPoint = Field(description="Pixel [x, y] of the axis where it starts.")
+    end: PixelPoint = Field(description="Pixel [x, y] of the axis where it ends (the tip).")
+    sections: tuple[str, ...] = Field(
+        min_length=1,
+        description=(
+            "The cross-section, in characters of 'legend', light side first, e.g. "
+            "['lwmddk'] (bright edge to dark edge). '.' paints nothing. Several sections of the "
+            "same length are used in turn, one per pixel of advance from 'start': bands of a "
+            "handle, engravings."
+        ),
+    )
+    tip: float = Field(
+        default=0.0,
+        ge=0.0,
+        description=(
+            "Length in pixels of the point at 'end': the band narrows to the axis and its edge "
+            "characters follow the outline. 0: a straight end."
+        ),
+    )
+
+    @field_validator("sections")
+    @classmethod
+    def _same_width(cls, sections: tuple[str, ...]) -> tuple[str, ...]:
+        return _same_length(sections, "sections", "section", "['lmmd']")
+
+    @model_validator(mode="after")
+    def _has_an_axis(self) -> Self:
+        if self.start == self.end:
+            msg = "'start' and 'end' are the same pixel: a band needs a direction"
+            raise ValueError(msg)
+        return self
+
+
 Shape = Annotated[
-    Fill | Rect | Ellipse | Polygon | Line | Pixels | Region | Grid, Field(discriminator="type")
+    Fill | Rect | Ellipse | Polygon | Line | Pixels | Region | Grid | Band,
+    Field(discriminator="type"),
 ]
+Drawing = Grid | Band
+"""Shapes written with characters of ``compose.legend``."""
+
+
+def drawing_text(shape: Drawing) -> tuple[str, ...]:
+    """The characters of a drawing: the rows of a grid or the sections of a band."""
+    return shape.rows if isinstance(shape, Grid) else shape.sections
 
 
 class LayerSpec(DomainModel):
@@ -246,7 +301,8 @@ class LayerSpec(DomainModel):
     shape: Shape = Field(
         default_factory=Fill,
         description=(
-            "What to paint, by 'type': 'grid' (free drawing, one character per pixel) or a shape "
+            "What to paint, by 'type': 'grid' (free drawing, one character per pixel), 'band' (a "
+            "cross-section along an axis: blades, handles) or a shape "
             "filled with 'material': fill, rect, ellipse, polygon, line, pixels or region."
         ),
     )
@@ -254,8 +310,8 @@ class LayerSpec(DomainModel):
         default=None,
         pattern=SNAKE_CASE,
         description=(
-            "Name of a material in 'materials'. Required, except with 'erase' or a 'grid' shape "
-            "(its colors come from 'legend')."
+            "Name of a material in 'materials'. Required, except with 'erase' or a 'grid' or "
+            "'band' shape (its colors come from 'legend')."
         ),
     )
     shading: Literal["flat", "bevel", "dome"] = Field(
@@ -298,16 +354,19 @@ class LayerSpec(DomainModel):
 
     @model_validator(mode="after")
     def _grid_brings_its_colors(self) -> Self:
-        if not isinstance(self.shape, Grid):
+        if not isinstance(self.shape, Drawing):
             return self
         if self.material is not None:
             msg = (
-                "a 'grid' layer takes its colors from 'legend': remove 'material' (a legend "
-                "character can name a material)"
+                f"a {self.shape.type!r} layer takes its colors from 'legend': remove "
+                "'material' (a legend character can name a material)"
             )
             raise ValueError(msg)
         if self.shading != "flat":
-            msg = "'shading' does not apply to a 'grid' layer: draw the light and shadow in it"
+            msg = (
+                f"'shading' does not apply to a {self.shape.type!r} layer: draw the light and "
+                "shadow in it"
+            )
             raise ValueError(msg)
         return self
 
@@ -355,9 +414,9 @@ class ComposeSpec(DomainModel):
     legend: dict[LegendKey, LegendValue] = Field(
         default_factory=dict,
         description=(
-            "What each character of the 'grid' layers paints: an exact color '#RRGGBB', 'ref:N' "
-            "(color group N of the reference image) or the name of a material, e.g. "
-            "{'k': '#4a0f1c', 'r': '#b3283a', 's': 'stone'}. '.' is always empty."
+            "What each character of the 'grid' and 'band' layers paints: an exact color "
+            "'#RRGGBB', 'ref:N' (color group N of the reference image) or the name of a "
+            "material, e.g. {'k': '#4a0f1c', 'r': '#b3283a', 's': 'stone'}. '.' is always empty."
         ),
     )
     materials: dict[MaterialName, MaterialSpec] = Field(
@@ -406,8 +465,8 @@ class ComposeSpec(DomainModel):
 
     @property
     def is_drawn(self) -> bool:
-        """Whether some layer is a hand-made drawing (``grid``), to be kept as written."""
-        return any(isinstance(layer.shape, Grid) for _, layer in self.named_layers())
+        """Whether some layer is a drawing (``grid`` or ``band``), to be kept as written."""
+        return any(isinstance(layer.shape, Drawing) for _, layer in self.named_layers())
 
     def named_layers(self) -> list[tuple[str, LayerSpec]]:
         """Every layer with its place in the spec: ``'layers[0]'`` or ``'faces.top[0]'``."""
@@ -493,13 +552,15 @@ class ComposeSpec(DomainModel):
     def _grids_use_the_legend(self) -> Self:
         known = ", ".join(f"'{key}'" for key in self.legend) or "it is empty"
         for where, layer in self.named_layers():
-            if not isinstance(layer.shape, Grid) or layer.erase:
+            if not isinstance(layer.shape, Drawing) or layer.erase:
                 continue
-            for y, row in enumerate(layer.shape.rows):
+            is_grid = isinstance(layer.shape, Grid)
+            for y, row in enumerate(drawing_text(layer.shape)):
                 for x, char in enumerate(row):
                     if char != EMPTY_CELL and char not in self.legend:
+                        at = f"row {y}, column {x}" if is_grid else f"section {y}, character {x}"
                         msg = (
-                            f"{where} uses {char!r} at row {y}, column {x}, which is not "
+                            f"{where} uses {char!r} at {at}, which is not "
                             f"in 'legend' ({known}); use '.' for no paint"
                         )
                         raise ValueError(msg)
@@ -543,7 +604,7 @@ class ComposeSpec(DomainModel):
     def _layers_use_known_materials(self) -> Self:
         known = ", ".join(f"'{name}'" for name in self.materials)
         for where, layer in self.named_layers():
-            if isinstance(layer.shape, Grid):
+            if isinstance(layer.shape, Drawing):
                 continue
             if layer.material is None and not layer.erase:
                 msg = f"{where} needs 'material' (one of {known}) or erase: true"

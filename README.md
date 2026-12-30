@@ -193,6 +193,9 @@ pinta. O Claude olha a prévia e corrige as linhas. Exemplo, uma gema:
      "..kkkk..", ".klwlbk.", "klwlbbdk", "kllbbbdk", "klbbbddk", "kbbbdddk", ".kbdddk.", "..kkkk.."]}}]}}
 ```
 
+Para lâminas, cabos e hastes, a forma `band` leva um corte escrito pelo Claude ao longo de um eixo. Com
+`"compare_with": "item/netherite_sword"`, a prévia mostra o resultado ao lado da textura do jogo.
+
 As correções feitas com `patch_texture` ficam no `.spec.json` (campo `edits`) e voltam ao gerar de novo.
 
 **Base vanilla (para variantes).** Quando o pedido é uma versão de algo que já existe, o Claude parte da textura do jogo
