@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
+from texture_gen.core.compose.coat import coat_cells
 from texture_gen.core.compose.materials import (
     material_ramp,
     material_rng,
@@ -13,11 +14,12 @@ from texture_gen.core.compose.materials import (
     pattern_levels,
     vanilla_texture_of,
 )
-from texture_gen.core.compose.rasterize import Mask, drawing_cells, rasterize
+from texture_gen.core.compose.rasterize import Cells, Mask, drawing_cells, rasterize
 from texture_gen.core.model.uv import Rect, target_rects
 from texture_gen.core.reference import Clusters
 from texture_gen.domain.color import Color, Palette
 from texture_gen.domain.compose import (
+    Coat,
     ComposeSpec,
     Drawing,
     Grid,
@@ -286,6 +288,18 @@ def _drawing_strokes(
             for _, _, w, h in targets:
                 _check_grid_fits(drawing, w, h, where)
     placed = [(drawing_cells(drawing, rect[3], rect[2], layer.mirror), rect) for rect in targets]
+    return _strokes_of(layer, drawing, legend, placed, canvas)
+
+
+def _strokes_of(
+    layer: LayerSpec,
+    drawing: Drawing,
+    legend: Mapping[str, str],
+    placed: list[tuple[Cells, Rect]],
+    canvas: tuple[int, int],
+) -> list[Stroke]:
+    """The strokes of characters already worked out, each block with its place on the canvas."""
+    height, width = canvas
     if layer.erase:
         return [Stroke(None, [_placed(c != EMPTY_CELL, r, height, width) for c, r in placed])]
     chars: dict[str, list[str]] = {}
@@ -298,12 +312,14 @@ def _drawing_strokes(
     ]
 
 
-def layer_strokes(
+def layer_strokes(  # noqa: PLR0913  (keyword-only seed)
     spec: ComposeSpec,
     layer: LayerSpec,
     canvas: tuple[int, int],
     reference: Clusters | None = None,
     model: ModelSpec | None = None,
+    *,
+    seed: int = 0,
 ) -> list[Stroke]:
     """What a layer paints: one stroke for a shape, one per color or material for a drawing.
 
@@ -313,12 +329,17 @@ def layer_strokes(
         canvas: Canvas ``(height, width)``.
         reference: Color groups of the reference image (``region`` shapes).
         model: The entity model ``part`` refers to.
+        seed: The spec seed (``coat`` shapes).
 
     Raises:
         SpecError: A grid that does not fit, or what :func:`layer_pieces` raises.
     """
     if isinstance(layer.shape, Drawing):
         legend = {key: _paint_name(paint) for key, paint in spec.legend.items()}
+        if isinstance(layer.shape, Coat):
+            cells = coat_cells(layer.shape, layer, _layer_parts(layer, model), canvas, seed)
+            whole = (0, 0, canvas[1], canvas[0])
+            return _strokes_of(layer, layer.shape, legend, [(cells, whole)], canvas)
         return _drawing_strokes(layer, layer.shape, legend, canvas, model)
     paint = None if layer.erase else layer.material
     return [Stroke(paint, layer_pieces(layer, *canvas, reference, model))]
@@ -429,22 +450,24 @@ def compose_maps(  # noqa: PLR0913  (keyword-only inputs: seed and the loaded da
     """The ``(material, shade)`` index maps of ``spec`` (see :func:`compose`)."""
     levels = material_levels(spec, height, width, seed=seed, vanilla=vanilla)
     strokes = [
-        _layer_strokes_at(index, spec, (height, width), reference, model)
+        _layer_strokes_at(index, spec, (height, width), reference, model, seed=seed)
         for index in range(len(spec.layers))
     ]
     return paint_layers(spec, strokes, levels, (height, width))
 
 
-def _layer_strokes_at(
+def _layer_strokes_at(  # noqa: PLR0913  (what layer_strokes takes)
     index: int,
     spec: ComposeSpec,
     canvas: tuple[int, int],
     reference: Clusters | None,
     model: ModelSpec | None,
+    *,
+    seed: int,
 ) -> list[Stroke]:
     """:func:`layer_strokes` of ``spec.layers[index]``, naming the layer in the errors."""
     try:
-        return layer_strokes(spec, spec.layers[index], canvas, reference, model)
+        return layer_strokes(spec, spec.layers[index], canvas, reference, model, seed=seed)
     except SpecError as exc:
         msg = f"layers[{index}]: {exc}"
         raise SpecError(msg) from exc

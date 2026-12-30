@@ -9,6 +9,7 @@ from texture_gen.core.compose.taper import taper_cells
 from texture_gen.core.reference import Clusters, fit_labels
 from texture_gen.domain.compose import (
     Band,
+    Coat,
     Drawing,
     Ellipse,
     Fill,
@@ -163,6 +164,9 @@ def drawing_cells(shape: Drawing, height: int, width: int, mirror: str = "none")
             cells = _band_cells(shape, height, width)
         case Taper():
             cells = taper_cells(shape, height, width)
+        case Coat():
+            msg = "a 'coat' goes around the boxes of a model: set 'part'"
+            raise SpecError(msg)
     if mirror == "none":
         return cells
     flipped = cells[:, ::-1] if mirror == "x" else cells[::-1, :]
@@ -215,6 +219,6 @@ def _geometry(shape: Shape, height: int, width: int) -> Mask:
                 if 0 <= x < width and 0 <= y < height:
                     mask[y, x] = True
             return mask
-        case Region() | Grid() | Band() | Taper() | SpriteShape():
+        case Region() | Grid() | Band() | Taper() | Coat() | SpriteShape():
             msg = f"a {shape.type!r} shape is not drawn from geometry"
             raise SpecError(msg)
