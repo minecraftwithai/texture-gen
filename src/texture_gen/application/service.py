@@ -32,6 +32,7 @@ from texture_gen.core.model import (
     model_info,
     parse_bbmodel,
     part_corners,
+    posed,
     resolve_model,
     to_bbmodel,
     with_texture,
@@ -199,7 +200,7 @@ def _model_sheet(model: ModelSpec, atlas: RGBAImage | None) -> RGBAImage:
 def _part_bounds(model: ModelSpec) -> dict[str, tuple[Vec3, Vec3]]:
     """Lowest and highest corner of every part, turned as it stands."""
     bounds = {}
-    for part in model.parts:
+    for part in posed(model).parts:
         corners = part_corners(part)
         low, high = np.round(corners.min(axis=0), 1), np.round(corners.max(axis=0), 1)
         bounds[part.name] = (

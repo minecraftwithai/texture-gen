@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
+from texture_gen.core.compose.coat import coat_cells
 from texture_gen.core.compose.materials import (
     material_ramp,
     material_rng,
@@ -13,11 +14,12 @@ from texture_gen.core.compose.materials import (
     pattern_levels,
     vanilla_texture_of,
 )
-from texture_gen.core.compose.rasterize import Mask, drawing_cells, rasterize
+from texture_gen.core.compose.rasterize import Cells, Mask, drawing_cells, rasterize
 from texture_gen.core.model.uv import Rect, target_rects
 from texture_gen.core.reference import Clusters
 from texture_gen.domain.color import Color, Palette
 from texture_gen.domain.compose import (
+    Coat,
     ComposeSpec,
     Drawing,
     Grid,
@@ -26,7 +28,7 @@ from texture_gen.domain.compose import (
     drawing_text,
     ref_index,
 )
-from texture_gen.domain.model import CubeSpec, ModelSpec, PartFace
+from texture_gen.domain.model import CubeSpec, ModelSpec, PartFace, PartSpec
 from texture_gen.domain.sprite import EMPTY_CELL
 from texture_gen.domain.types import RGBAImage
 from texture_gen.errors import SpecError
@@ -35,6 +37,14 @@ type IntMap = NDArray[np.int16]
 
 NO_MATERIAL = -1
 _THIRD = 1.0 / 3.0
+_OPPOSITE = {
+    PartFace.FRONT: PartFace.BACK,
+    PartFace.BACK: PartFace.FRONT,
+    PartFace.LEFT: PartFace.RIGHT,
+    PartFace.RIGHT: PartFace.LEFT,
+    PartFace.TOP: PartFace.BOTTOM,
+    PartFace.BOTTOM: PartFace.TOP,
+}
 
 
 @dataclass(frozen=True, eq=False)
@@ -176,25 +186,12 @@ def layer_mask(
     return mirrored(rasterize(layer.shape, height, width, reference), layer.mirror)
 
 
-def _layer_cubes(layer: LayerSpec, model: ModelSpec) -> tuple[CubeSpec, ...]:
-    """The boxes a part layer paints.
-
-    Raises:
-        SpecError: Unknown part or cube index (the message lists the valid ones).
-    """
-    try:
-        part = model.part(layer.part or "")
-    except KeyError as exc:
-        raise SpecError(str(exc.args[0])) from None
+def _layer_cubes(layer: LayerSpec, model: ModelSpec | None) -> tuple[CubeSpec, ...]:
+    """The boxes a part layer paints (see :func:`_layer_parts` for the errors)."""
+    parts = _layer_parts(layer, model)
     if layer.cube is None:
-        return part.cubes
-    if layer.cube >= len(part.cubes):
-        msg = (
-            f"part {part.name!r} has {len(part.cubes)} cube(s): use cube 0.."
-            f"{len(part.cubes) - 1} or leave 'cube' out"
-        )
-        raise SpecError(msg)
-    return (part.cubes[layer.cube],)
+        return tuple(cube for part in parts for cube in part.cubes)
+    return tuple(part.cubes[layer.cube] for part in parts)
 
 
 def _placed(local: Mask, rect: Rect, height: int, width: int) -> Mask:
@@ -224,22 +221,54 @@ def layer_pieces(
     """
     if layer.part is None:
         return [layer_mask(layer, height, width, reference)]
-    return [
+    pieces = [
         _placed(layer_mask(layer, rect[3], rect[2], reference), rect, height, width)
         for rect in _target_faces(layer, model)
     ]
+    if not layer.through:
+        return pieces
+    return pieces + [
+        _placed(_turned(layer_mask(layer, rect[3], rect[2], reference), layer), rect, height, width)
+        for rect in _target_faces(layer, model, behind=True)
+    ]
 
 
-def _target_faces(layer: LayerSpec, model: ModelSpec | None) -> list[Rect]:
-    """Atlas rectangles of the faces a part layer paints.
+def _turned(drawing: np.ndarray, layer: LayerSpec) -> np.ndarray:
+    """A drawing as seen from behind its face (top and bottom are laid out the same way)."""
+    return drawing if layer.face in (PartFace.TOP, PartFace.BOTTOM) else drawing[:, ::-1]
+
+
+def _target_faces(layer: LayerSpec, model: ModelSpec | None, *, behind: bool = False) -> list[Rect]:
+    """Atlas rectangles of the faces a part layer paints (or of the opposite ones).
 
     Raises:
         SpecError: No model, or an unknown part or cube.
     """
+    face = _OPPOSITE[layer.face] if behind else layer.face
+    return [rect for cube in _layer_cubes(layer, model) for rect in target_rects(cube, face)]
+
+
+def _layer_parts(layer: LayerSpec, model: ModelSpec | None) -> tuple[PartSpec, ...]:
+    """The part a layer names, or every copy of a repeated one.
+
+    Raises:
+        SpecError: No model, or an unknown part or cube index (the message lists the valid ones).
+    """
     if model is None:
         msg = f"layer paints part {layer.part!r}, but the texture has no model"
         raise SpecError(msg)
-    return [rect for cube in _layer_cubes(layer, model) for rect in target_rects(cube, layer.face)]
+    try:
+        parts = model.group(layer.part or "")
+    except KeyError as exc:
+        raise SpecError(str(exc.args[0])) from None
+    part = parts[0]
+    if layer.cube is not None and layer.cube >= len(part.cubes):
+        msg = (
+            f"part {part.name!r} has {len(part.cubes)} cube(s): use cube 0.."
+            f"{len(part.cubes) - 1} or leave 'cube' out"
+        )
+        raise SpecError(msg)
+    return parts
 
 
 def _check_grid_fits(grid: Grid, width: int, height: int, where: str) -> None:
@@ -279,6 +308,23 @@ def _drawing_strokes(
             for _, _, w, h in targets:
                 _check_grid_fits(drawing, w, h, where)
     placed = [(drawing_cells(drawing, rect[3], rect[2], layer.mirror), rect) for rect in targets]
+    if layer.through:
+        placed += [
+            (_turned(drawing_cells(drawing, rect[3], rect[2], layer.mirror), layer), rect)
+            for rect in _target_faces(layer, model, behind=True)
+        ]
+    return _strokes_of(layer, drawing, legend, placed, canvas)
+
+
+def _strokes_of(
+    layer: LayerSpec,
+    drawing: Drawing,
+    legend: Mapping[str, str],
+    placed: list[tuple[Cells, Rect]],
+    canvas: tuple[int, int],
+) -> list[Stroke]:
+    """The strokes of characters already worked out, each block with its place on the canvas."""
+    height, width = canvas
     if layer.erase:
         return [Stroke(None, [_placed(c != EMPTY_CELL, r, height, width) for c, r in placed])]
     chars: dict[str, list[str]] = {}
@@ -291,12 +337,14 @@ def _drawing_strokes(
     ]
 
 
-def layer_strokes(
+def layer_strokes(  # noqa: PLR0913  (keyword-only seed)
     spec: ComposeSpec,
     layer: LayerSpec,
     canvas: tuple[int, int],
     reference: Clusters | None = None,
     model: ModelSpec | None = None,
+    *,
+    seed: int = 0,
 ) -> list[Stroke]:
     """What a layer paints: one stroke for a shape, one per color or material for a drawing.
 
@@ -306,12 +354,17 @@ def layer_strokes(
         canvas: Canvas ``(height, width)``.
         reference: Color groups of the reference image (``region`` shapes).
         model: The entity model ``part`` refers to.
+        seed: The spec seed (``coat`` shapes).
 
     Raises:
         SpecError: A grid that does not fit, or what :func:`layer_pieces` raises.
     """
     if isinstance(layer.shape, Drawing):
         legend = {key: _paint_name(paint) for key, paint in spec.legend.items()}
+        if isinstance(layer.shape, Coat):
+            cells = coat_cells(layer.shape, layer, _layer_parts(layer, model), canvas, seed)
+            whole = (0, 0, canvas[1], canvas[0])
+            return _strokes_of(layer, layer.shape, legend, [(cells, whole)], canvas)
         return _drawing_strokes(layer, layer.shape, legend, canvas, model)
     paint = None if layer.erase else layer.material
     return [Stroke(paint, layer_pieces(layer, *canvas, reference, model))]
@@ -422,22 +475,24 @@ def compose_maps(  # noqa: PLR0913  (keyword-only inputs: seed and the loaded da
     """The ``(material, shade)`` index maps of ``spec`` (see :func:`compose`)."""
     levels = material_levels(spec, height, width, seed=seed, vanilla=vanilla)
     strokes = [
-        _layer_strokes_at(index, spec, (height, width), reference, model)
+        _layer_strokes_at(index, spec, (height, width), reference, model, seed=seed)
         for index in range(len(spec.layers))
     ]
     return paint_layers(spec, strokes, levels, (height, width))
 
 
-def _layer_strokes_at(
+def _layer_strokes_at(  # noqa: PLR0913  (what layer_strokes takes)
     index: int,
     spec: ComposeSpec,
     canvas: tuple[int, int],
     reference: Clusters | None,
     model: ModelSpec | None,
+    *,
+    seed: int,
 ) -> list[Stroke]:
     """:func:`layer_strokes` of ``spec.layers[index]``, naming the layer in the errors."""
     try:
-        return layer_strokes(spec, spec.layers[index], canvas, reference, model)
+        return layer_strokes(spec, spec.layers[index], canvas, reference, model, seed=seed)
     except SpecError as exc:
         msg = f"layers[{index}]: {exc}"
         raise SpecError(msg) from exc

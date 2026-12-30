@@ -5,6 +5,7 @@ from collections.abc import Iterable
 
 import numpy as np
 
+from texture_gen.core.model.link import posed
 from texture_gen.core.model.pack import SMALL_ATLAS_SIZES, footprint, shelves
 from texture_gen.core.model.uv import Rect, face_rects
 from texture_gen.domain.model import CubeSpec, ModelSpec
@@ -54,7 +55,7 @@ def crop_parts(
     if unknown:
         msg = f"the model has no part {', '.join(unknown)}: it has {', '.join(known)}"
         raise SpecError(msg)
-    parts = [part for part in model.parts if part.name in wanted]
+    parts = [part for part in posed(model).parts if part.name in wanted]
     rects = dict.fromkeys(rect for part in parts for cube in part.cubes for rect in _pieces(cube))
     sizes = {rect: (rect[2], rect[3]) for rect in rects}
     area = sum(w * h for w, h in sizes.values())

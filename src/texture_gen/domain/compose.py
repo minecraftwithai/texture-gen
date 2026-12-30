@@ -358,11 +358,131 @@ class Taper(DomainModel):
         return widths
 
 
+class Area(DomainModel):
+    """A block inside a part, in shares of its size (SPEC-034)."""
+
+    x: tuple[Share, Share] = Field(default=(0.0, 1.0), description="[from, to]; 0: mob's left.")
+    y: tuple[Share, Share] = Field(default=(0.0, 1.0), description="[from, to]; 0: the lowest.")
+    z: tuple[Share, Share] = Field(default=(0.0, 1.0), description="[from, to]; 0: the front.")
+
+    @model_validator(mode="after")
+    def _goes_up(self) -> Self:
+        for name, (low, high) in (("x", self.x), ("y", self.y), ("z", self.z)):
+            if low >= high:
+                msg = f"area.{name} goes from the smaller to the larger number, got {[low, high]}"
+                raise ValueError(msg)
+        return self
+
+
+class Coat(DomainModel):
+    """One drawing over every face of a part, that goes on around the corners (SPEC-034).
+
+    Each pixel is painted by where it is on the straight model: skin, fur, armor, bark, stone.
+    """
+
+    type: Literal["coat"] = Field(default="coat", description="Shape kind.")
+    pattern: Literal["gradient", "scales", "plates", "spots"] = Field(
+        description=(
+            "'gradient': one tone after the other (dark back to light side; a light belly, with "
+            "'area'); 'scales': rows of round scales; 'plates': uneven pieces with a seam (stone, "
+            "armor, cracked skin); 'spots': scattered dots."
+        )
+    )
+    tones: str = Field(
+        min_length=1,
+        description=(
+            "Characters of 'legend'. Gradient: from its start to its end. The others: from the "
+            "edge of each piece to its middle. '.' paints nothing: scales 'k..' draw only the "
+            "edges over the layers below."
+        ),
+    )
+    toward: Literal["down", "up", "front", "back", "left", "right"] = Field(
+        default="down", description="Where the gradient goes, or the tips of the scales point."
+    )
+    size: float = Field(
+        default=4.0,
+        ge=1.0,
+        le=64.0,
+        description="Pixels of a scale, plate or spot; in a gradient, how tall the teeth are.",
+    )
+    spacing: PositiveFloat | None = Field(
+        default=None, description="Spots: least distance between two. Null: 3 times 'size'."
+    )
+    edge: Literal["jagged", "straight", "dither"] = Field(
+        default="jagged", description="Gradient: how one tone turns into the next."
+    )
+    area: Area = Field(
+        default=Area(),
+        description="Only this block of the part: a belly is {'y': [0, 0.3]}. Default: all of it.",
+    )
+    span: Literal["part", "group"] = Field(
+        default="part",
+        description=(
+            "Shares are of each copy of a repeated part, or of the whole 'group' (a gradient "
+            "from the start of a tail to its tip)."
+        ),
+    )
+
+
+class Web(DomainModel):
+    """A skin stretched between ribs: wings, fins, leaves, sails, crests (SPEC-035)."""
+
+    type: Literal["web"] = Field(default="web", description="Shape kind.")
+    ribs: tuple[Annotated[tuple[PixelPoint, ...], Field(min_length=2)], ...] = Field(
+        min_length=2,
+        description=(
+            "The ribs, each beside the next one, as pixels from its root to its tip: "
+            "[[[0, 2], [12, 0]], [[0, 4], [13, 7]], [[0, 6], [9, 13]]]. 3 or more pixels bend it."
+        ),
+    )
+    tones: str = Field(
+        min_length=1,
+        description=(
+            "The skin from the roots to the outer edge, in characters of 'legend'. '.' paints "
+            "nothing: '..d' only darkens the edge."
+        ),
+    )
+    rib: str = Field(
+        default="",
+        description="The ribs from root to tip, in characters of 'legend'. Empty: no line.",
+    )
+    dip: Share = Field(
+        default=0.25,
+        description="How far the edge comes in between two tips: 0 straight, 1 up to the roots.",
+    )
+    edge: Literal["smooth", "ragged"] = Field(
+        default="smooth", description="'ragged': an old, torn edge."
+    )
+
+    @field_validator("ribs")
+    @classmethod
+    def _ribs_have_length(
+        cls, ribs: tuple[tuple[PixelPoint, ...], ...]
+    ) -> tuple[tuple[PixelPoint, ...], ...]:
+        for index, rib in enumerate(ribs):
+            if len(set(rib)) == 1:
+                msg = f"ribs[{index}] is a single pixel: write its root and its tip"
+                raise ValueError(msg)
+        return ribs
+
+
 Shape = Annotated[
-    Fill | Rect | Ellipse | Polygon | Line | Pixels | Region | Grid | Band | Taper | SpriteShape,
+    Fill
+    | Rect
+    | Ellipse
+    | Polygon
+    | Line
+    | Pixels
+    | Region
+    | Grid
+    | Band
+    | Taper
+    | Web
+    | Coat
+    | SpriteShape,
     Field(discriminator="type"),
 ]
-Drawing = Grid | Band | Taper
+Drawing = Grid | Band | Taper | Web | Coat
 """Shapes written with characters of ``compose.legend``."""
 
 
@@ -375,6 +495,10 @@ def drawing_text(shape: Drawing) -> tuple[str, ...]:
             return shape.sections
         case Taper():
             return (shape.section, shape.outline or "")
+        case Web():
+            return (shape.tones, shape.rib)
+        case Coat():
+            return (shape.tones,)
 
 
 def _place(shape: Drawing, text: int, character: int) -> str:
@@ -386,6 +510,10 @@ def _place(shape: Drawing, text: int, character: int) -> str:
             return f"section {text}, character {character}"
         case Taper():
             return f"'{('section', 'outline')[text]}', character {character}"
+        case Web():
+            return f"'{('tones', 'rib')[text]}', character {character}"
+        case Coat():
+            return f"'tones', character {character}"
 
 
 class LayerSpec(DomainModel):
@@ -396,9 +524,10 @@ class LayerSpec(DomainModel):
         description=(
             "What to paint, by 'type': 'grid' (free drawing, one character per pixel), 'band' (a "
             "cross-section along an axis: blades, handles), 'taper' (thickens and thins along an "
-            "axis: clubs, horns, bottles), 'sprite' (a ready-made drawing: "
-            "imported pixel art or a game texture, to edit) or a shape "
-            "filled with 'material': fill, rect, ellipse, polygon, line, pixels or region."
+            "axis: clubs, horns, bottles), 'web' (skin between ribs: wings, fins, leaves), 'coat' "
+            "(with 'part': gradient, scales, plates or spots over all its faces at once), "
+            "'sprite' (a ready-made drawing: imported pixel art or a game texture, to edit) or a "
+            "shape filled with 'material': fill, rect, ellipse, polygon, line, pixels or region."
         ),
     )
     material: str | None = Field(
@@ -406,7 +535,7 @@ class LayerSpec(DomainModel):
         pattern=SNAKE_CASE,
         description=(
             "Name of a material in 'materials'. Required, except with 'erase' or a 'grid', "
-            "'band', 'taper' or 'sprite' shape (they bring their colors)."
+            "'band', 'taper', 'web', 'coat' or 'sprite' shape (they bring their colors)."
         ),
     )
     shading: Literal["flat", "bevel", "dome"] = Field(
@@ -439,6 +568,13 @@ class LayerSpec(DomainModel):
     cube: NonNegativeInt | None = Field(
         default=None, description="With 'part': only this box of the part (default: all)."
     )
+    through: bool = Field(
+        default=False,
+        description=(
+            "With 'part' and one 'face': paint the opposite face too, turned over, as if the "
+            "drawing went through. For boxes with a side of 0: wings, fins, leaves."
+        ),
+    )
 
     @model_validator(mode="after")
     def _material_or_erase(self) -> Self:
@@ -470,6 +606,21 @@ class LayerSpec(DomainModel):
     def _face_needs_part(self) -> Self:
         if self.part is None and (self.face is not PartFace.ALL or self.cube is not None):
             msg = "'face' and 'cube' choose where on a part to paint: set 'part' too"
+            raise ValueError(msg)
+        if self.through and (self.part is None or self.face in (PartFace.ALL, PartFace.SIDES)):
+            msg = "'through' paints two opposite faces: set 'part' and one of the six in 'face'"
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _coat_covers_a_part(self) -> Self:
+        if not isinstance(self.shape, Coat):
+            return self
+        if self.part is None:
+            msg = "a 'coat' goes around the boxes of a model: set 'part' (or draw with a 'grid')"
+            raise ValueError(msg)
+        if self.mirror == "y":
+            msg = "a 'coat' takes mirror 'x' (both sides of the mob the same) or 'none', not 'y'"
             raise ValueError(msg)
         return self
 
@@ -509,7 +660,8 @@ class ComposeSpec(DomainModel):
     legend: dict[LegendKey, LegendValue] = Field(
         default_factory=dict,
         description=(
-            "What each character of the 'grid' and 'band' layers paints: an exact color "
+            "What each character of the 'grid', 'band', 'taper', 'web' and 'coat' layers "
+            "paints: an exact color "
             "'#RRGGBB' ('#RRGGBBAA' for see-through pixels, e.g. '#7fd6ff66' for glass: they "
             "replace what is below, they do not mix with it), 'ref:N' (color group N of the "
             "reference image) or the name of a material, e.g. {'k': '#4a0f1c', 'r': '#b3283a', "

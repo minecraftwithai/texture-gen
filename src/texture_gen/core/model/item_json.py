@@ -20,6 +20,7 @@ from texture_gen.core.model.geometry import (
     part_corners,
     tidy,
 )
+from texture_gen.core.model.link import posed
 from texture_gen.core.model.uv import face_uv
 from texture_gen.domain.hand import MAX_DISPLAY_SCALE, HeldModel, ItemDisplay, Tip
 from texture_gen.domain.model import CubeFace, CubeSpec, ModelSpec, PartSpec, Vec3
@@ -98,7 +99,7 @@ def _display_angles(turn: Floats) -> Vec3:
 
 def _standing(model: ModelSpec, tip: Tip) -> Floats:
     """Every corner of the model with the tip up."""
-    corners = np.concatenate([part_corners(part) for part in model.parts])
+    corners = np.concatenate([part_corners(part) for part in posed(model).parts])
     return np.asarray(corners @ euler_matrix(_TURNS[tip]).T)
 
 
@@ -148,6 +149,7 @@ def hold_model(model: ModelSpec, held: HeldModel) -> HeldShape:
     up = euler_matrix(_TURNS[held.tip])
     standing = _standing(model, held.tip)
     grip = held.grip or _grip(standing, held.tip)
+    model = posed(model)
     boxes = np.concatenate([cube_corners(cube) for part in model.parts for cube in part.cubes])
     reach = float(np.abs(boxes - np.array(grip)).max())
     zoom = min(1.0, _REACH / reach)
@@ -231,7 +233,7 @@ def item_model(model: ModelSpec, shape: HeldShape, texture: str) -> dict[str, An
     texel = (_UV_SIDE / width, _UV_SIDE / height) * 2
     elements = [
         _element(cube, shape, _rotation(part, shape), texel)
-        for part in model.parts
+        for part in posed(model).parts
         for cube in part.cubes
         if face_uv(cube)
     ]

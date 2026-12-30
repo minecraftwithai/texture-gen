@@ -14,6 +14,8 @@ import numpy as np
 from numpy.typing import NDArray
 
 from texture_gen.core.model.geometry import euler_matrix
+from texture_gen.core.model.link import posed
+from texture_gen.core.model.surface import face_points
 from texture_gen.core.model.uv import face_rects, face_uv
 from texture_gen.core.preview.sheet import Panel
 from texture_gen.domain.model import CubeFace, CubeSpec, FaceUV, ModelSpec, PartSpec
@@ -42,34 +44,6 @@ _MARGIN = 2
 _OPAQUE = 255
 
 
-def _face_points(cube: CubeSpec, face: CubeFace, s: Points, t: Points) -> Points:
-    """3D points of face-local texture coordinates ``(s, t)`` (texel units, ``t`` down)."""
-    w, h, d = cube.size
-    grow = cube.inflate
-    x0, y0, z0 = (c - grow for c in cube.origin)
-    x1, y1, z1 = cube.origin[0] + w + grow, cube.origin[1] + h + grow, cube.origin[2] + d + grow
-    sx = (x1 - x0) / (w or 1)
-    sy = (y1 - y0) / (h or 1)
-    sz = (z1 - z0) / (d or 1)
-    match face:
-        case CubeFace.FRONT:
-            pts = (x1 - s * sx, y1 - t * sy, np.full_like(s, z0))
-        case CubeFace.BACK:
-            pts = (x0 + s * sx, y1 - t * sy, np.full_like(s, z1))
-        case CubeFace.RIGHT:
-            pts = (np.full_like(s, x1), y1 - t * sy, z1 - s * sz)
-        case CubeFace.LEFT:
-            pts = (np.full_like(s, x0), y1 - t * sy, z0 + s * sz)
-        case CubeFace.TOP:
-            pts = (x1 - s * sx, np.full_like(s, y1), z1 - t * sz)
-        case CubeFace.BOTTOM:
-            pts = (x1 - s * sx, np.full_like(s, y0), z1 - t * sz)
-    x, y, z = pts
-    if cube.mirror:
-        x = x0 + x1 - x
-    return np.stack([x, y, z], axis=-1)
-
-
 def lit(texels: NDArray[np.uint8], light: float) -> NDArray[np.uint8]:
     """RGBA texels in a light from 0 to 1; the alpha stays."""
     out = texels.copy()
@@ -96,7 +70,7 @@ def _piece_samples(
     columns = math.ceil(max(across, 1.0) * density)
     rows = math.ceil(max(down, 1.0) * density)
     a, b = np.meshgrid((np.arange(columns) + 0.5) / columns, (np.arange(rows) + 0.5) / rows)
-    pts = _face_points(
+    pts = face_points(
         cube.model_copy(update={"mirror": False}), face, a.ravel() * across, b.ravel() * down
     )
     # From the corner the points start at to the one where Blockbench starts the piece.
@@ -126,7 +100,7 @@ def _part_samples(
                 points.append(pts)
                 colors.append(lit(texels, light[face]))
             continue
-        # Rects as laid out without mirror; _face_points then reflects x for mirrored boxes.
+        # Rects as laid out without mirror; face_points then reflects x for mirrored boxes.
         plain = cube.model_copy(update={"mirror": False})
         for face, (u, v, w, h) in face_rects(plain).items():
             if w <= 0 or h <= 0:
@@ -138,7 +112,7 @@ def _part_samples(
             rows = np.clip(v + np.floor(t).astype(int), 0, height - 1)
             texels = atlas[rows, cols].reshape(-1, 4)
             keep = texels[:, 3] > 0
-            pts = _face_points(cube, face, s.ravel(), t.ravel())[keep]
+            pts = face_points(cube, face, s.ravel(), t.ravel())[keep]
             points.append(pts)
             colors.append(lit(texels[keep], light[face]))
     if not points:
@@ -179,7 +153,7 @@ def model_samples(
     light: Mapping[CubeFace, float] = FACE_LIGHT,
 ) -> tuple[Points, NDArray[np.uint8]]:
     """Points and lit colors of every visible texel sample of ``model``."""
-    samples = [_part_samples(atlas, part, density, light) for part in model.parts]
+    samples = [_part_samples(atlas, part, density, light) for part in posed(model).parts]
     return np.concatenate([p for p, _ in samples]), np.concatenate([c for _, c in samples])
 
 

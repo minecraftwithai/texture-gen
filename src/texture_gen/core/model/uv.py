@@ -180,6 +180,13 @@ def overlapping_faces(model: ModelSpec) -> list[tuple[str, str]]:
         for index, cube in enumerate(part.cubes)
     ]
     rects = [target_rects(cube, PartFace.ALL) for _, cube in cubes]
+    covered = np.zeros(model.atlas, dtype=np.int32)
+    seen = {(cube.uv, cube.size): own for (_, cube), own in zip(cubes, rects, strict=True)}
+    for own in seen.values():
+        for u, v, w, h in own:
+            covered[max(v, 0) : max(v + h, 0), max(u, 0) : max(u + w, 0)] += 1
+    if model.parts and all(cube.faces is None for _, cube in cubes) and covered.max() < 2:  # noqa: PLR2004
+        return []
     pairs = []
     for i, (name_a, cube_a) in enumerate(cubes):
         for j in range(i + 1, len(cubes)):
@@ -190,22 +197,26 @@ def overlapping_faces(model: ModelSpec) -> list[tuple[str, str]]:
     return pairs
 
 
+def _solid_cubes(part: PartSpec) -> list[CubeSpec]:
+    """Boxes that must be painted all over: no overlays, and no blades (a side of 0: SPEC-035)."""
+    return [] if part.overlay else [cube for cube in part.cubes if all(cube.size)]
+
+
 def solid_mask(model: ModelSpec) -> Mask:
-    """Atlas pixels of the faces that must be painted (parts that are not overlays)."""
+    """Atlas pixels of the faces that must be painted (not overlays or flat blades)."""
     mask = np.zeros(model.atlas, dtype=bool)
     for part in model.parts:
-        if not part.overlay:
-            mask |= part_mask(part, *model.atlas)
+        for cube in _solid_cubes(part):
+            for rect in target_rects(cube, PartFace.ALL):
+                _paint(mask, rect)
     return mask
 
 
 def unpainted_faces(model: ModelSpec, painted: Mask) -> list[str]:
-    """``'part.face'`` of every face of a non-overlay part with a transparent pixel."""
+    """``'part.face'`` of every face with a transparent pixel, but for overlays and flat blades."""
     found: list[str] = []
     for part in model.parts:
-        if part.overlay:
-            continue
-        for cube in part.cubes:
+        for cube in _solid_cubes(part):
             for face, (u, v, w, h) in face_rects(cube).items():
                 name = f"{part.name}.{face}"
                 if w and h and name not in found and not painted[v : v + h, u : u + w].all():

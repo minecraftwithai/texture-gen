@@ -68,7 +68,9 @@ Pick by what the user has:
   recolor [{"source": "<blade color>", "to": ...}]. Mob: kind='entity', 'entity/zombie/zombie';
   its egg: 'item/zombie_spawn_egg'. Names: list_vanilla_textures.
 - A MOB: kind='entity' and compose.model: a game model (list_models) or new boxes {"parts": [...]};
-  layers take "part" and "face".
+  layers take "part" and "face". Never write a tail, wing or leg twice: 'parent' + 'at', 'repeat'
+  (chains, rows, rings) and 'mirror_as'. Skin over all faces at once: 'coat'. Wings, fins, leaves:
+  'web' on a box with a side of 0.
 - A Blockbench model (.bbmodel), whole or one part: import_model.
 - An item that is 3D in the hand: kind='item' with compose.model, plus its flat icon.
 - Something that glows, flows or burns: a good still drawing first, then 'animation'.
