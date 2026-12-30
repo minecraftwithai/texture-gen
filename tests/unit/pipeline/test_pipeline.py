@@ -25,7 +25,7 @@ class Boom:
     name = "boom"
 
     def __call__(self, ctx: PipelineContext) -> PipelineContext:
-        msg = "unknown generator 'lava': use one of: ore, stone"
+        msg = "unknown material 'lava': use one of: ore, stone"
         raise SpecError(msg)
 
 

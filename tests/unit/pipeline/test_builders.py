@@ -7,12 +7,18 @@ import numpy as np
 import pytest
 
 from fixtures.images import smooth_noise_block, synthetic_sword
-from helpers.specs import block_reference_spec, block_spec, item_describe_spec, item_reference_spec
+from helpers.specs import (
+    ORE_LAYER,
+    STONE_LAYER,
+    block_compose,
+    block_reference_spec,
+    block_spec,
+    item_reference_spec,
+)
 from texture_gen.core.color.presets import get_preset
 from texture_gen.domain.color import Color
 from texture_gen.domain.spec import TextureSpec
 from texture_gen.domain.types import Face, RGBAImage, Severity
-from texture_gen.errors import GenerationError, SpecError
 from texture_gen.pipeline import PipelineContext, build_pipeline, resolve_spec, start_context
 
 MOSS = ("#2f3d24", "#46593a", "#5f7a4f", "#7d9a66", "#a3bd88")
@@ -44,16 +50,7 @@ def test_stage_lists(tmp_path: Path) -> None:
     load = ("load_reference", "preprocess", "resolve_palette", "downscale")
     assert _names(item_reference_spec(ref)) == load + tail
     assert _names(block_reference_spec(ref)) == load + tail
-    assert _names(block_spec()) == ("resolve_palette", "generate", *tail)
-    assert _names(item_describe_spec()) == ("resolve_palette", "rasterize_shape", *tail)
-
-
-def test_describe_item_waits_for_spec_006() -> None:
-    with pytest.raises(GenerationError) as info:
-        _run(item_describe_spec())
-    assert info.value.stage == "rasterize_shape"
-    assert isinstance(info.value.__cause__, SpecError)
-    assert "SPEC-006" in str(info.value)
+    assert _names(block_spec()) == ("resolve_palette", "compose", *tail)
 
 
 def test_reference_item_end_to_end_in_memory(tmp_path: Path) -> None:
@@ -86,14 +83,14 @@ def test_loader_gets_the_resolved_path(tmp_path: Path, monkeypatch: pytest.Monke
 
 
 def test_block_faces_are_independent_of_each_other() -> None:
-    one = _run(block_spec(faces={"all": {"generator": "stone"}}))
-    two = _run(block_spec(faces={"all": {"generator": "stone"}, "top": {"generator": "stone"}}))
+    one = _run(block_spec(compose=block_compose(all=[STONE_LAYER])))
+    two = _run(block_spec(compose=block_compose(all=[STONE_LAYER], top=[STONE_LAYER, ORE_LAYER])))
     assert set(two.faces) == {Face.ALL, Face.TOP}
     assert np.array_equal(one.faces[Face.ALL], two.faces[Face.ALL])
     assert not np.array_equal(two.faces[Face.ALL], two.faces[Face.TOP])
 
 
-def test_describe_block_output_uses_palette_colors_only() -> None:
+def test_block_output_uses_palette_colors_only() -> None:
     ctx = _run(block_spec())
     assert ctx.palette is not None
     allowed = {color.rgba for color in ctx.palette.colors}
@@ -112,8 +109,7 @@ def test_single_outline_color_joins_the_palette(tmp_path: Path) -> None:
 
 def test_multi_face_issues_name_their_face() -> None:
     spec = block_spec(
-        faces={"all": {"generator": "stone"}, "top": {"generator": "stone"}},
-        palette={"preset": "vanilla_stone"},
+        compose=block_compose(all=[STONE_LAYER], top=[STONE_LAYER]),
         post={"max_colors": 2},
     )
     ctx = _run(spec)
@@ -124,13 +120,7 @@ def test_multi_face_issues_name_their_face() -> None:
 
 
 def test_single_face_issues_have_no_prefix() -> None:
-    ctx = _run(
-        block_spec(
-            palette={"preset": "vanilla_stone"},
-            post={"max_colors": 2},
-            faces={"all": {"generator": "stone"}},
-        )
-    )
+    ctx = _run(block_spec(post={"max_colors": 2}))
     assert ctx.report is not None
     assert ctx.report.issues
     assert not any(i.message.startswith("face ") for i in ctx.report.issues)
@@ -143,8 +133,7 @@ def test_report_keeps_the_resolved_spec() -> None:
     assert ctx.spec.post.tiling == "seamless"
 
 
-def test_preview_palette_is_resolved() -> None:
-    ctx = _run(
-        block_spec(palette={"preset": "vanilla_stone"}, faces={"all": {"generator": "stone"}})
-    )
+def test_palette_preset_is_resolved(tmp_path: Path) -> None:
+    spec = item_reference_spec(tmp_path / "s.png", palette={"preset": "vanilla_stone"})
+    ctx = _run(spec, synthetic_sword(128))
     assert ctx.palette == get_preset("vanilla_stone")

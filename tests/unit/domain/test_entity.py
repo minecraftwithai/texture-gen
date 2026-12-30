@@ -36,11 +36,9 @@ def test_entity_names_can_be_nested() -> None:
     assert spec.vanilla is not None
 
 
-@pytest.mark.parametrize("mode", ["describe", "reference"])
-def test_entity_only_in_vanilla_mode(mode: str) -> None:
-    data: dict[str, Any] = {"name": "mob", "kind": "entity", "mode": mode}
-    if mode == "reference":
-        data["reference"] = {"path": "refs/mob.png"}
+def test_entity_refuses_reference_mode() -> None:
+    data: dict[str, Any] = {"name": "mob", "kind": "entity", "mode": "reference"}
+    data["reference"] = {"path": "refs/mob.png"}
     with pytest.raises(ValidationError, match=r"entit.*mode='vanilla'"):
         TextureSpec.model_validate(data)
 

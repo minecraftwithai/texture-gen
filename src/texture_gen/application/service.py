@@ -12,7 +12,6 @@ from texture_gen.application.layout import TextureFiles, sidecar_candidates, spe
 from texture_gen.application.ports import Exporter
 from texture_gen.core.color.presets import get_preset, list_presets
 from texture_gen.core.compose import vanilla_patterns
-from texture_gen.core.generators import list_generators
 from texture_gen.core.model import list_models, model_info, resolve_model, to_bbmodel
 from texture_gen.core.patch import apply_patch
 from texture_gen.core.preprocess import list_removers, prepare_reference, register_remover
@@ -20,7 +19,7 @@ from texture_gen.core.preview import block_sheet, entity_sheet, item_sheet
 from texture_gen.core.reference import analysis_sheet, cluster_colors
 from texture_gen.core.validation import ValidationContext, validate
 from texture_gen.core.vanilla import color_counts
-from texture_gen.domain.catalog import GeneratorInfo, PaletteInfo
+from texture_gen.domain.catalog import PaletteInfo
 from texture_gen.domain.export import ExportResult
 from texture_gen.domain.model import ModelInfo
 from texture_gen.domain.patch import PixelEdit
@@ -278,10 +277,6 @@ class TextureService:
     def schema(self) -> dict[str, Any]:
         """JSON Schema of ``TextureSpec``, with a description on every field."""
         return TextureSpec.json_schema()
-
-    def generators(self) -> list[GeneratorInfo]:
-        """The procedural generators, with parameter schemas and examples, sorted by name."""
-        return list_generators()
 
     def drawing_guide(self) -> str:
         """The art guide for drawing textures as grids, in Markdown (SPEC-022)."""

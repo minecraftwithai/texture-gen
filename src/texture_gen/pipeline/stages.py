@@ -4,8 +4,6 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-import numpy as np
-
 from texture_gen.core.color import resolve_palette
 from texture_gen.core.color.quantize import ALPHA_THRESHOLD
 from texture_gen.core.compose import (
@@ -18,7 +16,6 @@ from texture_gen.core.compose import (
     vanilla_patterns,
 )
 from texture_gen.core.downscale import get_downscaler
-from texture_gen.core.generators import run_generator
 from texture_gen.core.model import resolve_model
 from texture_gen.core.patch import apply_patch
 from texture_gen.core.postprocess import (
@@ -66,14 +63,6 @@ _SEVERITY_ORDER = {Severity.ERROR: 0, Severity.WARNING: 1, Severity.INFO: 2}
 def ordered_faces[T](faces: Mapping[Face, T]) -> list[Face]:
     """The faces present in ``faces``, in ``Face`` declaration order (all, top, bottom, ...)."""
     return sorted(faces, key=_FACE_INDEX.__getitem__)
-
-
-def face_rng(seed: int, face: Face) -> np.random.Generator:
-    """Random generator of one block face, derived from ``(seed, face)``.
-
-    Adding or removing a face does not change the others.
-    """
-    return np.random.default_rng([seed, _FACE_INDEX[face]])
 
 
 REFERENCE_PANEL_SIDE = 128
@@ -205,28 +194,6 @@ class Downscale:
         return replace(ctx, faces={Face.ALL: img})
 
 
-@dataclass(frozen=True)
-class Generate:
-    """Run the procedural generator of every declared block face."""
-
-    name: str = "generate"
-
-    def __call__(self, ctx: PipelineContext) -> PipelineContext:
-        """Generate each face of ``spec.faces`` with its own rng (see :func:`face_rng`)."""
-        spec, palette = ctx.spec, ctx.require_palette()
-        faces = {
-            face: run_generator(
-                spec.faces[face].generator,
-                spec.size,
-                palette,
-                spec.faces[face].params,
-                face_rng(spec.seed, face),
-            )
-            for face in ordered_faces(spec.faces)
-        }
-        return replace(ctx, faces=faces)
-
-
 def _vanilla(spec: TextureSpec) -> VanillaSpec:
     if spec.vanilla is None:
         msg = "mode='vanilla' requires 'vanilla' with the texture to recolor"
@@ -336,25 +303,6 @@ class Compose:
         return replace(ctx, faces=faces)
 
 
-@dataclass(frozen=True)
-class RasterizeShape:
-    """Draw an item from its shape (SPEC-006, not available yet)."""
-
-    name: str = "rasterize_shape"
-
-    def __call__(self, ctx: PipelineContext) -> PipelineContext:
-        """Always fails until SPEC-006 adds the shape rasterizer.
-
-        Raises:
-            SpecError: Always, with what to do instead.
-        """
-        msg = (
-            "item shapes are not available yet (SPEC-006): for items use mode='reference' "
-            "with a reference image"
-        )
-        raise SpecError(msg)
-
-
 def _outline_mode(post: PostSpec) -> OutlineMode:
     match post.outline:
         case "none" | "darken_base" | "single":
@@ -372,7 +320,7 @@ class PostProcess:
     follows the ``PostSpec`` and the flags below. Blocks with ``tiling='seamless'`` wrap around.
 
     Attributes:
-        light: Run ``apply_light`` (off for generated blocks: generators already shade).
+        light: Run ``apply_light`` (off for compose: its layers already have light).
         seamless: Run ``make_seamless('wrap_blend')`` when the spec asks for seamless tiling.
         clamp_only: Only ``clamp_palette`` (entity atlases painted on a model: orphans and
             outlines would eat the small faces).

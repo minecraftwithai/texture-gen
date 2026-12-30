@@ -32,11 +32,6 @@ def test_model_only_for_entities() -> None:
         TextureSpec.model_validate(data)
 
 
-def test_entities_take_no_describe_mode() -> None:
-    with pytest.raises(ValidationError, match=r"mode='compose' with compose\.model"):
-        TextureSpec.model_validate({"name": "x", "kind": "entity", "mode": "describe"})
-
-
 def test_parts_need_a_model() -> None:
     data = frost_creeper(kind="item")
     del data["compose"]["model"]

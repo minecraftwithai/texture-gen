@@ -8,13 +8,11 @@ from texture_gen.domain.color import Color, PaletteSpec
 from texture_gen.domain.spec import (
     DownscaleSpec,
     ExportSpec,
-    FaceSpec,
     PostSpec,
     ReferenceSpec,
-    ShapeSpec,
     TextureSpec,
 )
-from texture_gen.domain.types import Face, LightDirection, Mode, TextureKind
+from texture_gen.domain.types import LightDirection, Mode, TextureKind
 
 
 def _error_locs(exc: pytest.ExceptionInfo[ValidationError]) -> list[tuple[str | int, ...]]:
@@ -22,12 +20,12 @@ def _error_locs(exc: pytest.ExceptionInfo[ValidationError]) -> list[tuple[str | 
 
 
 # --- CA1 -------------------------------------------------------------------------------------
-def test_describe_block_example_validates(describe_block: dict[str, Any]) -> None:
-    spec = TextureSpec.model_validate(describe_block)
+def test_compose_block_example_validates(compose_block: dict[str, Any]) -> None:
+    spec = TextureSpec.model_validate(compose_block)
     assert spec.kind is TextureKind.BLOCK
-    assert spec.mode is Mode.DESCRIBE
-    assert spec.faces[Face.ALL].generator == "ore"
-    assert spec.palette.accents[0].base == Color("#3fd4c8")
+    assert spec.mode is Mode.COMPOSE
+    assert spec.compose is not None
+    assert spec.compose.legend["c"] == Color("#3fd4c8")
     assert spec.export is not None
     assert spec.export.modid == "meumod"
 
@@ -41,16 +39,14 @@ def test_reference_item_example_validates(reference_item: dict[str, Any]) -> Non
 
 
 def test_examples_validate_from_json(
-    describe_block: dict[str, Any], reference_item: dict[str, Any]
+    compose_block: dict[str, Any], reference_item: dict[str, Any]
 ) -> None:
-    for example in (describe_block, reference_item):
+    for example in (compose_block, reference_item):
         TextureSpec.model_validate_json(json.dumps(example))
 
 
-def test_describe_item_validates(describe_item: dict[str, Any]) -> None:
-    spec = TextureSpec.model_validate(describe_item)
-    assert spec.shape is not None
-    assert spec.shape.template == "sword"
+def test_compose_item_validates(compose_item: dict[str, Any]) -> None:
+    spec = TextureSpec.model_validate(compose_item)
     assert spec.post.outline_color == Color("#2a1010cc")
 
 
@@ -59,8 +55,8 @@ def test_minimal_spec_gets_defaults() -> None:
         {
             "name": "stone",
             "kind": "block",
-            "mode": "describe",
-            "faces": {"all": {"generator": "stone"}},
+            "mode": "reference",
+            "reference": {"path": "refs/stone.png"},
         }
     )
     assert spec.size == 16
@@ -69,12 +65,12 @@ def test_minimal_spec_gets_defaults() -> None:
     assert spec.palette == PaletteSpec()
     assert spec.post == PostSpec()
     assert spec.export is None
-    assert spec.faces[Face.ALL].params == {}
+    assert spec.edits == {}
 
 
 @pytest.mark.parametrize("size", [16, 32, 64])
-def test_accepted_sizes(describe_block: dict[str, Any], size: int) -> None:
-    assert TextureSpec.model_validate(describe_block | {"size": size}).size == size
+def test_accepted_sizes(compose_block: dict[str, Any], size: int) -> None:
+    assert TextureSpec.model_validate(compose_block | {"size": size}).size == size
 
 
 # --- CA2 -------------------------------------------------------------------------------------
@@ -86,120 +82,58 @@ def test_reference_mode_requires_reference(reference_item: dict[str, Any]) -> No
 
 
 @pytest.mark.parametrize("name", ["cyan ore", "CyanOre", "cyan-ore", ""])
-def test_invalid_name(describe_block: dict[str, Any], name: str) -> None:
+def test_invalid_name(compose_block: dict[str, Any], name: str) -> None:
     with pytest.raises(ValidationError) as exc:
-        TextureSpec.model_validate(describe_block | {"name": name})
+        TextureSpec.model_validate(compose_block | {"name": name})
     assert _error_locs(exc) == [("name",)]
 
 
-def test_invalid_size(describe_block: dict[str, Any]) -> None:
+def test_invalid_size(compose_block: dict[str, Any]) -> None:
     with pytest.raises(ValidationError) as exc:
-        TextureSpec.model_validate(describe_block | {"size": 20})
+        TextureSpec.model_validate(compose_block | {"size": 20})
     assert _error_locs(exc) == [("size",)]
 
 
-def test_extra_field(describe_block: dict[str, Any]) -> None:
+def test_extra_field(compose_block: dict[str, Any]) -> None:
     with pytest.raises(ValidationError) as exc:
-        TextureSpec.model_validate(describe_block | {"colour": "red"})
+        TextureSpec.model_validate(compose_block | {"colour": "red"})
     assert _error_locs(exc) == [("colour",)]
     assert exc.value.errors()[0]["type"] == "extra_forbidden"
 
 
-def test_extra_field_in_nested_model(describe_block: dict[str, Any]) -> None:
+def test_extra_field_in_nested_model(compose_block: dict[str, Any]) -> None:
     with pytest.raises(ValidationError) as exc:
-        TextureSpec.model_validate(describe_block | {"post": {"glow": True}})
+        TextureSpec.model_validate(compose_block | {"post": {"glow": True}})
     assert _error_locs(exc) == [("post", "glow")]
 
 
-def test_describe_block_requires_faces(describe_block: dict[str, Any]) -> None:
-    del describe_block["faces"]
-    with pytest.raises(ValidationError, match="faces") as exc:
-        TextureSpec.model_validate(describe_block)
-    assert _error_locs(exc) == [("faces",)]
-
-
-def test_describe_block_faces_must_cover_top_and_side(describe_block: dict[str, Any]) -> None:
-    faces = {"top": {"generator": "stone"}}
-    with pytest.raises(ValidationError, match="side") as exc:
-        TextureSpec.model_validate(describe_block | {"faces": faces})
-    assert _error_locs(exc) == [("faces",)]
-
-
-def test_describe_block_top_and_side_is_enough(describe_block: dict[str, Any]) -> None:
-    faces = {"top": {"generator": "log_top"}, "side": {"generator": "log_side"}}
-    spec = TextureSpec.model_validate(describe_block | {"faces": faces})
-    assert set(spec.faces) == {Face.TOP, Face.SIDE}
-
-
-def test_specific_face_alongside_all_is_allowed(describe_block: dict[str, Any]) -> None:
-    faces = {"all": {"generator": "stone"}, "top": {"generator": "dirt"}}
-    spec = TextureSpec.model_validate(describe_block | {"faces": faces})
-    assert spec.faces[Face.TOP].generator == "dirt"
-
-
-def test_describe_item_requires_shape(describe_item: dict[str, Any]) -> None:
-    del describe_item["shape"]
-    with pytest.raises(ValidationError, match="shape") as exc:
-        TextureSpec.model_validate(describe_item)
-    assert _error_locs(exc) == [("shape",)]
-
-
-def test_item_rejects_faces(describe_item: dict[str, Any]) -> None:
+def test_compose_mode_rejects_reference(compose_block: dict[str, Any]) -> None:
     with pytest.raises(ValidationError) as exc:
-        TextureSpec.model_validate(describe_item | {"faces": {"all": {"generator": "stone"}}})
-    assert _error_locs(exc) == [("faces",)]
-
-
-def test_block_rejects_shape(describe_block: dict[str, Any]) -> None:
-    with pytest.raises(ValidationError) as exc:
-        TextureSpec.model_validate(describe_block | {"shape": {"template": "sword"}})
-    assert _error_locs(exc) == [("shape",)]
-
-
-def test_describe_mode_rejects_reference(describe_block: dict[str, Any]) -> None:
-    with pytest.raises(ValidationError) as exc:
-        TextureSpec.model_validate(describe_block | {"reference": {"path": "a.png"}})
+        TextureSpec.model_validate(compose_block | {"reference": {"path": "a.png"}})
     assert _error_locs(exc) == [("reference",)]
 
 
-def test_reference_mode_rejects_faces(reference_item: dict[str, Any]) -> None:
-    block = reference_item | {"kind": "block", "faces": {"all": {"generator": "stone"}}}
-    with pytest.raises(ValidationError, match="mode='describe'") as exc:
-        TextureSpec.model_validate(block)
-    assert _error_locs(exc) == [("faces",)]
-
-
-def test_reference_mode_rejects_shape(reference_item: dict[str, Any]) -> None:
-    with pytest.raises(ValidationError, match="mode='describe'") as exc:
-        TextureSpec.model_validate(reference_item | {"shape": {"template": "sword"}})
-    assert _error_locs(exc) == [("shape",)]
-
-
-def test_shape_params_need_template() -> None:
-    with pytest.raises(ValidationError, match="params"):
-        ShapeSpec.model_validate({"layers": [{"primitive": "rect"}], "params": {"a": 1}})
-
-
-def test_reference_block_needs_no_faces() -> None:
-    spec = TextureSpec.model_validate(
-        {"name": "ruby_block", "kind": "block", "mode": "reference", "reference": {"path": "r.png"}}
-    )
-    assert spec.faces == {}
-
-
 @pytest.mark.parametrize(
-    ("shape", "loc"),
+    "removed",
     [
-        ({}, ("shape",)),
-        ({"template": "sword", "layers": [{"primitive": "rect"}]}, ("shape",)),
+        {"mode": "describe", "faces": {"all": {"generator": "stone"}}},
+        {"mode": "describe"},
+        {"faces": {"all": {"generator": "stone"}}},
+        {"shape": {"template": "sword"}},
     ],
 )
-def test_shape_needs_template_xor_layers(
-    describe_item: dict[str, Any], shape: dict[str, Any], loc: tuple[str, ...]
+def test_the_removed_mode_says_what_to_use(
+    compose_block: dict[str, Any], removed: dict[str, Any]
 ) -> None:
-    with pytest.raises(ValidationError) as exc:
-        TextureSpec.model_validate(describe_item | {"shape": shape})
-    assert _error_locs(exc) == [loc]
+    """SPEC-022 CA10."""
+    with pytest.raises(ValidationError, match=r"was removed \(SPEC-022\).*mode='compose'"):
+        TextureSpec.model_validate(compose_block | removed)
+
+
+def test_specs_saved_before_the_removal_still_load(compose_block: dict[str, Any]) -> None:
+    """Older .spec.json files have these two fields, empty."""
+    old = compose_block | {"faces": {}, "shape": None}
+    assert TextureSpec.model_validate(old) == TextureSpec.model_validate(compose_block)
 
 
 def test_outline_single_requires_color() -> None:
@@ -217,13 +151,6 @@ def test_invalid_modid(modid: str) -> None:
     with pytest.raises(ValidationError) as exc:
         ExportSpec.model_validate({"modid": modid, "root": "./out"})
     assert _error_locs(exc) == [("modid",)]
-
-
-@pytest.mark.parametrize("generator", ["Ore", "ore block", ""])
-def test_invalid_generator_name(generator: str) -> None:
-    with pytest.raises(ValidationError) as exc:
-        FaceSpec.model_validate({"generator": generator})
-    assert _error_locs(exc) == [("generator",)]
 
 
 def test_error_messages_point_to_fix(reference_item: dict[str, Any]) -> None:
@@ -265,12 +192,20 @@ def test_every_schema_model_has_description() -> None:
 
 
 def test_schema_documents_face_override() -> None:
-    faces = TextureSpec.json_schema()["properties"]["faces"]
+    faces = TextureSpec.json_schema()["$defs"]["ComposeSpec"]["properties"]["faces"]
     assert "overrides" in faces["description"]
 
 
+def test_schema_has_no_generators() -> None:
+    """SPEC-022 CA10."""
+    schema = TextureSpec.json_schema()
+    assert not {"faces", "shape"} & set(schema["properties"])
+    assert not {"FaceSpec", "ShapeSpec"} & set(schema["$defs"])
+    assert "describe" not in schema["$defs"]["Mode"]["enum"]
+
+
 # --- CA4 -------------------------------------------------------------------------------------
-@pytest.mark.parametrize("fixture", ["describe_block", "reference_item", "describe_item"])
+@pytest.mark.parametrize("fixture", ["compose_block", "reference_item", "compose_item"])
 def test_json_round_trip(fixture: str, request: pytest.FixtureRequest) -> None:
     spec = TextureSpec.model_validate(request.getfixturevalue(fixture))
     assert TextureSpec.model_validate_json(spec.model_dump_json()) == spec
@@ -300,22 +235,15 @@ def test_round_trip_with_every_field_set() -> None:
     assert TextureSpec.model_validate_json(spec.model_dump_json()) == spec
 
 
-def test_shape_with_layers_round_trips(describe_item: dict[str, Any]) -> None:
-    layers = [{"primitive": "rect", "p1": [0, 0], "p2": [3, 3], "z": 1}]
-    spec = TextureSpec.model_validate(describe_item | {"shape": {"layers": layers}})
-    assert spec.shape == ShapeSpec.model_validate({"layers": layers})
-    assert TextureSpec.model_validate_json(spec.model_dump_json()) == spec
-
-
 # --- CA6 -------------------------------------------------------------------------------------
-def test_spec_is_immutable(describe_block: dict[str, Any]) -> None:
-    spec = TextureSpec.model_validate(describe_block)
+def test_spec_is_immutable(compose_block: dict[str, Any]) -> None:
+    spec = TextureSpec.model_validate(compose_block)
     with pytest.raises(ValidationError):
         spec.name = "other"  # type: ignore[misc]
     with pytest.raises(ValidationError):
         spec.post.max_colors = 3  # type: ignore[misc]
     with pytest.raises(ValidationError):
-        spec.faces[Face.ALL].generator = "stone"  # type: ignore[misc]
+        spec.compose.layers = ()  # type: ignore[misc, union-attr]
 
 
 def test_negative_seed_is_rejected() -> None:
@@ -324,8 +252,8 @@ def test_negative_seed_is_rejected() -> None:
             {
                 "name": "stone",
                 "kind": "block",
-                "mode": "describe",
+                "mode": "reference",
                 "seed": -1,
-                "faces": {"all": {"generator": "stone"}},
+                "reference": {"path": "refs/stone.png"},
             }
         )

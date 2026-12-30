@@ -7,7 +7,7 @@ from numpy.typing import NDArray
 
 from texture_gen.core.color.oklab import srgb_to_oklab
 from texture_gen.core.color.ramp import build_ramp
-from texture_gen.core.generators.noise import fbm
+from texture_gen.core.noise import fbm
 from texture_gen.domain.color import Color, Ramp
 from texture_gen.domain.compose import VANILLA_PATTERN_PREFIX, MaterialSpec
 from texture_gen.domain.types import RGBAImage

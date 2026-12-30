@@ -9,13 +9,11 @@ from texture_gen.pipeline.stages import (
     ApplyEdits,
     Compose,
     Downscale,
-    Generate,
     ImageLoader,
     LoadReference,
     LoadVanilla,
     PostProcess,
     Preprocess,
-    RasterizeShape,
     Recolor,
     RenderPreview,
     ResolvePalette,
@@ -49,8 +47,6 @@ def build_pipeline(
 
     - reference+item: load → preprocess → palette → downscale → post → validate → preview
     - reference+block: same, and post makes it seamless
-    - describe+block: palette → generate (per face) → post (orphans, clamp) → validate → preview
-    - describe+item: palette → rasterize shape → post → validate → preview
     - vanilla (item or block): load vanilla → recolor → validate → preview (no palette, no post)
     - compose (item or block): [load reference → preprocess → analyze, with compose.reference]
       → palette (material ramps) → compose → post (no extra light) → validate → preview
@@ -77,16 +73,7 @@ def build_pipeline(
         )
         made = (Compose(load_vanilla), post)
         return Pipeline((*_palette(spec, load_image), *made, *_finish(spec)))
-    make: tuple[Stage, ...]
-    match spec.mode, spec.kind:
-        case Mode.REFERENCE, TextureKind.ITEM:
-            make = (Downscale(), PostProcess())
-        case Mode.REFERENCE, TextureKind.BLOCK:
-            make = (Downscale(), PostProcess(seamless=True))
-        case Mode.DESCRIBE, TextureKind.BLOCK:
-            make = (Generate(), PostProcess(light=False))
-        case _:
-            make = (RasterizeShape(), PostProcess())
+    make = (Downscale(), PostProcess(seamless=spec.kind is TextureKind.BLOCK))
     return Pipeline((*_palette(spec, load_image), *make, *_finish(spec)))
 
 

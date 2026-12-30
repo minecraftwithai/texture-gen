@@ -18,12 +18,11 @@ class TextureKind(StrEnum):
 
 
 class Mode(StrEnum):
-    """How the texture is made: procedural, reference image, vanilla texture or layers.
+    """How the texture is made: a reference image, a vanilla texture or a drawing.
 
-    ``compose`` draws layers of shapes filled with materials (SPEC-018).
+    ``compose`` paints layers of grids and of shapes filled with materials (SPEC-018, SPEC-022).
     """
 
-    DESCRIBE = "describe"
     REFERENCE = "reference"
     VANILLA = "vanilla"
     COMPOSE = "compose"

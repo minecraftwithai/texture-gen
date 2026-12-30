@@ -5,20 +5,33 @@ from typing import Any
 
 from texture_gen.domain.spec import TextureSpec
 
-ORE_PALETTE: dict[str, Any] = {
-    "preset": "vanilla_stone",
-    "accents": [{"base": "#3fd4c8", "steps": 4}],
+STONE_LAYER: dict[str, Any] = {"material": "stone"}
+ORE_LAYER: dict[str, Any] = {
+    "shape": {"type": "ellipse", "cx": 8, "cy": 8, "rx": 3, "ry": 3},
+    "material": "ore",
+    "shading": "dome",
 }
+
+
+def block_compose(*layers: dict[str, Any], **faces: list[dict[str, Any]]) -> dict[str, Any]:
+    """The ``compose`` of a noisy stone block: ``layers`` (default: stone and ore) or faces."""
+    drawing = {"faces": faces} if faces else {"layers": layers or (STONE_LAYER, ORE_LAYER)}
+    return {
+        "materials": {
+            "stone": {"color": "#79797e", "shades": 5, "pattern": "noise"},
+            "ore": {"color": "#3fd4c8", "shades": 4},
+        },
+        **drawing,
+    }
 
 
 def block_spec(**overrides: Any) -> TextureSpec:
     data: dict[str, Any] = {
         "name": "cyan_ore",
         "kind": "block",
-        "mode": "describe",
+        "mode": "compose",
         "seed": 42,
-        "palette": ORE_PALETTE,
-        "faces": {"all": {"generator": "ore", "params": {"clusters": 4}}},
+        "compose": block_compose(),
     }
     return TextureSpec.model_validate(data | overrides)
 
@@ -43,15 +56,3 @@ def block_reference_spec(path: Path, **overrides: Any) -> TextureSpec:
         "palette": {"extract": True},
     }
     return TextureSpec.model_validate(data | overrides)
-
-
-def item_describe_spec() -> TextureSpec:
-    return TextureSpec.model_validate(
-        {
-            "name": "iron_sword",
-            "kind": "item",
-            "mode": "describe",
-            "palette": {"preset": "vanilla_iron"},
-            "shape": {"template": "sword"},
-        }
-    )

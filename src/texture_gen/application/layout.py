@@ -34,9 +34,9 @@ class TextureFiles:
     name: str
 
     def faces(self, spec: TextureSpec) -> dict[Face, Path]:
-        """Path of every face ``spec`` makes, in face order (``all`` only without ``faces``)."""
+        """Path of every face ``spec`` makes, in order (only ``all`` without ``compose.faces``)."""
         own = spec.compose.faces if spec.compose is not None else {}
-        faces = ordered_faces(own or spec.faces) or [Face.ALL]
+        faces = ordered_faces(own) or [Face.ALL]
         return {face: self.folder / face_file(self.name, face) for face in faces}
 
     @property

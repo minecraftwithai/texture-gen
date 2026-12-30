@@ -205,11 +205,6 @@ def build_server(
         return service.drawing_guide()
 
     @server.tool()
-    def list_generators() -> dict[str, Any]:
-        """Procedural block generators, with parameter schemas and a valid example each."""
-        return {"generators": [info.model_dump(mode="json") for info in service.generators()]}
-
-    @server.tool()
     def list_palettes() -> dict[str, Any]:
         """Palette presets (palette.preset) with their color ramps, dark to light."""
         return {"palettes": [info.model_dump(mode="json") for info in service.palettes()]}
