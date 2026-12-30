@@ -3,6 +3,8 @@ name = "texture-gen"
 version = "0.1.0"
 description = "Minecraft-style texture generator operated by Claude (CLI + MCP server)."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.15"
 dependencies = [
     "mcp>=2.3.0",

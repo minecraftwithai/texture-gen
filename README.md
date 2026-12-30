@@ -292,4 +292,4 @@ examples/          specs e imagens de exemplo
 
 ## Licença
 
-A definir.
+[MIT](LICENSE).
