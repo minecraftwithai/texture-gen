@@ -7,7 +7,6 @@ from numpy.typing import NDArray
 
 from texture_gen.core.reference import Clusters, fit_labels
 from texture_gen.domain.compose import (
-    EMPTY_CELL,
     Band,
     Drawing,
     Ellipse,
@@ -20,6 +19,7 @@ from texture_gen.domain.compose import (
     Region,
     Shape,
 )
+from texture_gen.domain.sprite import EMPTY_CELL, SpriteShape
 from texture_gen.errors import SpecError
 
 type Mask = NDArray[np.bool_]
@@ -211,6 +211,6 @@ def _geometry(shape: Shape, height: int, width: int) -> Mask:
                 if 0 <= x < width and 0 <= y < height:
                     mask[y, x] = True
             return mask
-        case Region() | Grid() | Band():
+        case Region() | Grid() | Band() | SpriteShape():
             msg = f"a {shape.type!r} shape is not drawn from geometry"
             raise SpecError(msg)

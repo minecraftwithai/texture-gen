@@ -26,16 +26,13 @@ from pydantic import (
 from texture_gen.domain.base import DomainModel
 from texture_gen.domain.color import SNAKE_CASE, Color
 from texture_gen.domain.model import ModelSpec, PartFace
+from texture_gen.domain.sprite import EMPTY_CELL, LegendKey, SpriteShape
 from texture_gen.domain.types import Face
 
 PATTERN_PATTERN = r"^(flat|noise|vanilla:(block|item)/[a-z0-9_]+(/[a-z0-9_]+)*)$"
 VANILLA_PATTERN_PREFIX = "vanilla:"
 REF_PREFIX = "ref:"
 REF_PATTERN = r"^ref:[0-9]+$"
-EMPTY_CELL = "."
-"""Grid character that paints nothing."""
-LEGEND_KEY_PATTERN = r"^[!-\-/-~]$"
-"""One visible ASCII character other than ``.``."""
 _OPAQUE = 255
 _FACE_COVERAGE = frozenset({Face.TOP, Face.SIDE})
 _HEX_LIKE = re.compile(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})")
@@ -283,7 +280,7 @@ class Band(DomainModel):
 
 
 Shape = Annotated[
-    Fill | Rect | Ellipse | Polygon | Line | Pixels | Region | Grid | Band,
+    Fill | Rect | Ellipse | Polygon | Line | Pixels | Region | Grid | Band | SpriteShape,
     Field(discriminator="type"),
 ]
 Drawing = Grid | Band
@@ -302,7 +299,8 @@ class LayerSpec(DomainModel):
         default_factory=Fill,
         description=(
             "What to paint, by 'type': 'grid' (free drawing, one character per pixel), 'band' (a "
-            "cross-section along an axis: blades, handles) or a shape "
+            "cross-section along an axis: blades, handles), 'sprite' (a ready-made drawing: "
+            "imported pixel art or a game texture, to edit) or a shape "
             "filled with 'material': fill, rect, ellipse, polygon, line, pixels or region."
         ),
     )
@@ -310,8 +308,8 @@ class LayerSpec(DomainModel):
         default=None,
         pattern=SNAKE_CASE,
         description=(
-            "Name of a material in 'materials'. Required, except with 'erase' or a 'grid' or "
-            "'band' shape (its colors come from 'legend')."
+            "Name of a material in 'materials'. Required, except with 'erase' or a 'grid', "
+            "'band' or 'sprite' shape (they bring their colors)."
         ),
     )
     shading: Literal["flat", "bevel", "dome"] = Field(
@@ -354,11 +352,12 @@ class LayerSpec(DomainModel):
 
     @model_validator(mode="after")
     def _grid_brings_its_colors(self) -> Self:
-        if not isinstance(self.shape, Drawing):
+        if not isinstance(self.shape, Drawing | SpriteShape):
             return self
         if self.material is not None:
+            source = "'legend'" if isinstance(self.shape, Drawing) else "the sprite"
             msg = (
-                f"a {self.shape.type!r} layer takes its colors from 'legend': remove "
+                f"a {self.shape.type!r} layer takes its colors from {source}: remove "
                 "'material' (a legend character can name a material)"
             )
             raise ValueError(msg)
@@ -380,7 +379,6 @@ class LayerSpec(DomainModel):
 
 MaterialName = Annotated[str, Field(pattern=SNAKE_CASE)]
 ModelName = Annotated[str, Field(pattern=SNAKE_CASE)]
-LegendKey = Annotated[str, Field(pattern=LEGEND_KEY_PATTERN)]
 LegendValue = Color | RefColor | MaterialName
 
 
@@ -465,8 +463,10 @@ class ComposeSpec(DomainModel):
 
     @property
     def is_drawn(self) -> bool:
-        """Whether some layer is a drawing (``grid`` or ``band``), to be kept as written."""
-        return any(isinstance(layer.shape, Drawing) for _, layer in self.named_layers())
+        """Whether some layer is a drawing (``grid``, ``band``, ``sprite``), kept as written."""
+        return any(
+            isinstance(layer.shape, Drawing | SpriteShape) for _, layer in self.named_layers()
+        )
 
     def named_layers(self) -> list[tuple[str, LayerSpec]]:
         """Every layer with its place in the spec: ``'layers[0]'`` or ``'faces.top[0]'``."""
@@ -532,7 +532,8 @@ class ComposeSpec(DomainModel):
 
     @model_validator(mode="after")
     def _something_to_paint_with(self) -> Self:
-        if not self.materials and not self.legend:
+        has_sprite = any(isinstance(layer.shape, SpriteShape) for _, layer in self.named_layers())
+        if not self.materials and not self.legend and not has_sprite:
             msg = "set 'legend' (the colors of 'grid' layers) or 'materials' (for shapes), or both"
             raise ValueError(msg)
         return self
@@ -604,7 +605,7 @@ class ComposeSpec(DomainModel):
     def _layers_use_known_materials(self) -> Self:
         known = ", ".join(f"'{name}'" for name in self.materials)
         for where, layer in self.named_layers():
-            if isinstance(layer.shape, Drawing):
+            if isinstance(layer.shape, Drawing | SpriteShape):
                 continue
             if layer.material is None and not layer.erase:
                 msg = f"{where} needs 'material' (one of {known}) or erase: true"

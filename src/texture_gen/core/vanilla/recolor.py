@@ -8,9 +8,10 @@ from numpy.typing import NDArray
 
 from texture_gen.core.color.extract import ACHROMATIC_CHROMA, HUE_GAP
 from texture_gen.core.color.oklab import color_to_oklab, oklab_to_srgb, srgb_to_oklab
+from texture_gen.domain.base import Area
 from texture_gen.domain.color import Color
 from texture_gen.domain.types import RGBAImage
-from texture_gen.domain.vanilla import Area, ColorCount, RecolorSpec
+from texture_gen.domain.vanilla import ColorCount, RecolorSpec
 from texture_gen.errors import SpecError
 
 type Mask = NDArray[np.bool_]

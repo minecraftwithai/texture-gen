@@ -176,6 +176,7 @@ Tools do servidor:
 | `list_palettes` | presets de paleta |
 | `generate_texture` | gera a partir de uma spec; devolve o resumo do report **e a prévia (PNG)** |
 | `convert_image` | atalho: imagem de referência → textura, com paleta extraída |
+| `import_pixel_art` | lê uma imagem em pixel art pixel por pixel e guarda o desenho, para editar numa camada `sprite` |
 | `patch_texture` | edita pixels de uma textura e refaz o report e a prévia |
 | `validate_texture` | mede um PNG e lista os problemas |
 | `list_vanilla_textures` | busca texturas do **seu** Minecraft (`block/diamond_ore`, `item/diamond_sword`…) |

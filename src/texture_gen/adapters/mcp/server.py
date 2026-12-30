@@ -24,6 +24,7 @@ from texture_gen.domain.patch import PixelEdit
 from texture_gen.domain.reference import ReferenceAnalysis
 from texture_gen.domain.report import TextureResult
 from texture_gen.domain.spec import TextureSpec
+from texture_gen.domain.sprite import SpriteImport
 from texture_gen.domain.types import TextureKind
 from texture_gen.domain.vanilla import VanillaTextureInfo
 from texture_gen.errors import TextureGenError
@@ -70,7 +71,17 @@ Two ways, pick by what the user wants:
      height}, ellipse {cx, cy, rx, ry}, polygon {points}, line {points, width}, pixels {points};
      shading 'bevel' or 'dome' lights the top left. A legend character can name a material too.
      Layers paint in order; mirror 'x' repeats a layer mirrored; erase: true cuts holes.
-   - From the user's image: measure its proportions (share of the length and width of each part)
+   - The user's image is ALREADY PIXEL ART (visible square pixels): never redraw it by eye. Call
+     import_pixel_art and build on the drawing it returns with a 'sprite' layer; it brings its
+     colors, no legend needed:
+     {"shape": {"type": "sprite", "name": "ogre_club", "straighten": true}}
+     It can take a "box" [x, y, width, height] of the drawing, "straighten" a slanted weapon to 45
+     degrees, "flip", "rotate" (90, 180, 270), move ("x", "y") and change "colors". Put grids on
+     top for the changes the user asks for, and 'erase' layers to cut. An image pasted in the chat
+     is not a file: ask the user to save it and give its path.
+   - Start from a game item: a 'sprite' layer named 'item/mace' has its exact pixels (its rows and
+     legend come in get_vanilla_texture). Change its shape and colors into the user's item.
+   - From any other image: measure its proportions (share of the length and width of each part)
      and turn them into pixels; size 32 when the features do not fit in 16. Call
      analyze_reference first; it numbers the image's color groups
      (ref:0 = largest) and shows them. Then set compose.reference {"path": ..., "colors": N} and
@@ -158,6 +169,8 @@ def _with_preview(result: TextureResult) -> CallToolResult:
 def _vanilla_result(info: VanillaTextureInfo) -> CallToolResult:
     summary = info.model_dump(mode="json", exclude={"preview_path"})
     summary["colors"] = [{"color": c["color"], "pixels": c["pixels"]} for c in summary["colors"]]
+    if info.drawing is None:
+        del summary["drawing"]
     image = base64.b64encode(info.preview_path.read_bytes()).decode("ascii")
     return CallToolResult(
         content=[
@@ -185,6 +198,20 @@ def _analysis_result(analysis: ReferenceAnalysis) -> CallToolResult:
     return CallToolResult(
         content=[
             TextContent(type="text", text=json.dumps(summary, ensure_ascii=False)),
+            ImageContent(type="image", data=image, mime_type="image/png"),
+        ]
+    )
+
+
+def _import_result(result: SpriteImport) -> CallToolResult:
+    sprites = [
+        {"name": s.name, "width": s.width, "height": s.height, **s.model_dump(mode="json")}
+        for s in result.sprites
+    ]
+    image = base64.b64encode(result.preview_path.read_bytes()).decode("ascii")
+    return CallToolResult(
+        content=[
+            TextContent(type="text", text=json.dumps({"sprites": sprites}, ensure_ascii=False)),
             ImageContent(type="image", data=image, mime_type="image/png"),
         ]
     )
@@ -284,6 +311,40 @@ def build_server(
             return _analysis_result(service.analyze_reference(image, colors, kind))
 
     @server.tool(structured_output=False)
+    def import_pixel_art(
+        image_path: Annotated[
+            str, Field(description="Pixel art image (PNG, JPG or WebP), at any enlargement.")
+        ],
+        name: Annotated[str, Field(description="Sprite name in snake_case, e.g. 'ogre_club'.")],
+        kind: Annotated[
+            TextureKind,
+            Field(description="'item'/'entity': cut out the drawings; 'block': the whole image."),
+        ] = TextureKind.ITEM,
+        colors: Annotated[
+            int | None,
+            Field(ge=2, le=64, description="Most colors per drawing. Null: as many as needed."),
+        ] = None,
+        pixels: Annotated[
+            int | None,
+            Field(
+                ge=4,
+                le=64,
+                description="Pixels on a drawing's longest side. Null: measured from the image.",
+            ),
+        ] = None,
+    ) -> CallToolResult:
+        """Read a pixel art image pixel by pixel, to edit the drawing instead of redrawing it.
+
+        Use it whenever the user's image is already pixel art. Every drawing in the image is
+        returned (rows, legend, size) and saved; use it by name in a compose layer:
+        {"shape": {"type": "sprite", "name": "ogre_club", "straighten": true}}. The sheet shows
+        the image next to what was read: if they differ, pass 'pixels'.
+        """
+        with _tool_errors():
+            image = policy.check(Path(image_path))
+            return _import_result(service.import_pixel_art(image, name, kind, colors, pixels))
+
+    @server.tool(structured_output=False)
     def patch_texture(
         texture_path: Annotated[str, Field(description="A texture PNG made by this server.")],
         edits: Annotated[list[PixelEdit], Field(description="Pixel edits, applied in order.")],
@@ -335,7 +396,11 @@ def build_server(
             str | None, Field(description="Minecraft version; null: newest installed release.")
         ] = None,
     ) -> CallToolResult:
-        """Show a vanilla texture: its colors (most used first, for 'source') and a preview."""
+        """Show a vanilla texture: its colors (most used first), a preview and its pixels as text.
+
+        'drawing' has the rows and legend of blocks and items. A 'sprite' layer named after the
+        texture starts from that drawing.
+        """
         with _tool_errors():
             return _vanilla_result(service.vanilla_texture(texture, version))
 

@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
@@ -17,15 +18,23 @@ from texture_gen.core.patch import apply_patch
 from texture_gen.core.preprocess import list_removers, prepare_reference, register_remover
 from texture_gen.core.preview import block_sheet, entity_sheet, item_sheet
 from texture_gen.core.reference import analysis_sheet, cluster_colors
+from texture_gen.core.sprite import (
+    expand_sprites,
+    import_sheet,
+    read_drawings,
+    sprite_from_pixels,
+)
 from texture_gen.core.validation import ValidationContext, validate
 from texture_gen.core.vanilla import color_counts
 from texture_gen.domain.catalog import PaletteInfo
+from texture_gen.domain.color import SNAKE_CASE
 from texture_gen.domain.export import ExportResult
 from texture_gen.domain.model import ModelInfo
 from texture_gen.domain.patch import PixelEdit
 from texture_gen.domain.reference import ReferenceAnalysis, ReferenceColor
 from texture_gen.domain.report import Report, TextureResult
 from texture_gen.domain.spec import ExportSpec, ReferenceSpec, TextureSpec
+from texture_gen.domain.sprite import MAX_SPRITE_SIDE, Sprite, SpriteImport
 from texture_gen.domain.types import Face, Mode, RGBAImage, TextureKind
 from texture_gen.domain.vanilla import (
     ENTITY_PREFIX,
@@ -47,10 +56,14 @@ from texture_gen.pipeline import (
 
 DEFAULT_WORKDIR = Path("out")
 """Work dir used when none is given: ``./out/<name>/``."""
+MAX_VANILLA_DRAWING = 32
+"""Largest vanilla texture also returned as rows of text."""
 DRAWING_GUIDE = Path(__file__).with_name("drawing_guide.md")
 """The art guide served to Claude (package data)."""
 VANILLA_PREVIEWS = "_vanilla"
 """Subfolder of the work dir with the previews of vanilla textures."""
+SPRITES = "_sprites"
+"""Subfolder of the work dir with the imported drawings (SPEC-025)."""
 REFERENCE_PREVIEWS = "_reference"
 """Subfolder of the work dir with the reference analysis sheets (SPEC-019)."""
 
@@ -120,7 +133,7 @@ class TextureService:
             GenerationError: A pipeline stage failed; ``stage`` names it.
             ExportError: A file cannot be written.
         """
-        resolved = resolve_spec(self._pin_compose(self._pin_vanilla(spec)))
+        resolved = resolve_spec(self._pin_compose(self._pin_vanilla(self._expand(spec))))
         pipeline = build_pipeline(
             resolved, load_image=load_image, load_vanilla=self._vanilla.read_texture
         )
@@ -260,6 +273,55 @@ class TextureService:
             preview_path=preview,
         )
 
+    def import_pixel_art(
+        self,
+        image: Path,
+        name: str,
+        kind: TextureKind = TextureKind.ITEM,
+        colors: int | None = None,
+        pixels: int | None = None,
+    ) -> SpriteImport:
+        """Read the drawings of a pixel art image, pixel by pixel, to edit them (SPEC-025).
+
+        Each one is saved in ``<workdir>/_sprites/`` and can be used by name in a ``sprite`` layer.
+
+        Args:
+            image: The image, at any enlargement; it may hold several drawings.
+            name: Sprite name, snake_case; ``_1``, ``_2``... are added for several drawings.
+            kind: Item or entity: the background is removed; block: the whole image is taken.
+            colors: Most colors per drawing (2-64); by default all of them, or 20 when the pixels
+                had to be measured.
+            pixels: Pixels on the longest side of each drawing (4-64), when the measure is wrong.
+
+        Returns:
+            The drawings, left to right, and a sheet of the image next to what was read.
+
+        Raises:
+            SpecError: An argument is out of range.
+            ReferenceImageError: The image cannot be read or is not pixel art.
+        """
+        if re.fullmatch(SNAKE_CASE, name) is None:
+            msg = f"name must be snake_case (e.g. 'ogre_club'), got {name!r}"
+            raise SpecError(msg)
+        for label, value, least in (("colors", colors, 2), ("pixels", pixels, 4)):
+            if value is not None and not least <= value <= MAX_SPRITE_SIDE:
+                msg = f"{label} must be between {least} and {MAX_SPRITE_SIDE}, got {value}"
+                raise SpecError(msg)
+        found = read_drawings(
+            load_image(Path(image)), colors=colors, pixels=pixels, whole=kind is TextureKind.BLOCK
+        )
+        names = [name] if len(found) == 1 else [f"{name}_{i + 1}" for i in range(len(found))]
+        sprites = tuple(
+            sprite_from_pixels(own, drawing.pixels)
+            for own, drawing in zip(names, found, strict=True)
+        )
+        folder = self._workdir / SPRITES
+        preview = folder / f"{name}_import.png"
+        save_png(import_sheet(found), preview)
+        for sprite in sprites:
+            _write_text(folder / f"{sprite.name}.json", sprite.model_dump_json(indent=2) + "\n")
+        return SpriteImport(sprites=sprites, preview_path=preview)
+
     def export(self, result: TextureResult, export: ExportSpec) -> ExportResult:
         """Write a generated texture into a mod's assets.
 
@@ -324,6 +386,7 @@ class TextureService:
             version=resolved,
             size=max(img.shape[:2]),
             colors=tuple(color_counts(img)),
+            drawing=self._vanilla_sprite(texture, img),
             preview_path=preview,
         )
 
@@ -338,6 +401,39 @@ class TextureService:
         return self._vanilla.download(version)
 
     # ------------------------------------------------------------------ helpers
+
+    def _expand(self, spec: TextureSpec) -> TextureSpec:
+        """Replace the ``sprite`` layers by grids: the saved spec stands on its own (SPEC-025)."""
+        if spec.compose is None:
+            return spec
+        version = spec.compose.version
+
+        def load(name: str) -> Sprite:
+            if "/" not in name:
+                return self._saved_sprite(name)
+            return sprite_from_pixels(name, self._vanilla.read_texture(name, version))
+
+        compose = expand_sprites(spec.compose, spec.size, load)
+        return spec if compose is spec.compose else spec.model_copy(update={"compose": compose})
+
+    def _saved_sprite(self, name: str) -> Sprite:
+        folder = self._workdir / SPRITES
+        path = folder / f"{name}.json"
+        if not path.is_file():
+            known = ", ".join(sorted(p.stem for p in folder.glob("*.json"))) or "none yet"
+            msg = (
+                f"no imported sprite named {name!r} ({known}): call import_pixel_art first, or "
+                "use a game texture such as 'item/mace'"
+            )
+            raise SpecError(msg)
+        return Sprite.model_validate_json(path.read_text(encoding="utf-8"))
+
+    @staticmethod
+    def _vanilla_sprite(texture: str, img: RGBAImage) -> Sprite | None:
+        """The texture as text, for blocks and items that are small enough to read."""
+        if texture.startswith(ENTITY_PREFIX) or max(img.shape[:2]) > MAX_VANILLA_DRAWING:
+            return None
+        return sprite_from_pixels(texture, img)
 
     def _pin_vanilla(self, spec: TextureSpec) -> TextureSpec:
         """Fix ``vanilla.version`` to the version used, so ``.spec.json`` reproduces it."""

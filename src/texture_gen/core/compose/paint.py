@@ -18,7 +18,6 @@ from texture_gen.core.model.uv import Rect, target_rects
 from texture_gen.core.reference import Clusters
 from texture_gen.domain.color import Color, Palette
 from texture_gen.domain.compose import (
-    EMPTY_CELL,
     ComposeSpec,
     Drawing,
     Grid,
@@ -28,6 +27,7 @@ from texture_gen.domain.compose import (
     ref_index,
 )
 from texture_gen.domain.model import CubeSpec, ModelSpec, PartFace
+from texture_gen.domain.sprite import EMPTY_CELL
 from texture_gen.domain.types import RGBAImage
 from texture_gen.errors import SpecError
 

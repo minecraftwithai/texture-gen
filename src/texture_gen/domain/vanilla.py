@@ -6,10 +6,11 @@ The textures belong to Mojang: they are read from the user's game, never shipped
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, NonNegativeInt, PositiveInt
+from pydantic import Field
 
-from texture_gen.domain.base import DomainModel
+from texture_gen.domain.base import Area, DomainModel
 from texture_gen.domain.color import Color
+from texture_gen.domain.sprite import Sprite
 
 TEXTURE_PATTERN = r"^(block|item|entity)/[a-z0-9_]+(/[a-z0-9_]+)*$"
 """Vanilla texture name: ``block/<name>``, ``item/<name>`` or ``entity/<path>`` (inside textures/,
@@ -17,10 +18,6 @@ no .png)."""
 VERSION_PATTERN = r"^[0-9A-Za-z][0-9A-Za-z_.+-]*$"
 ENTITY_PREFIX = "entity/"
 """Prefix of entity textures; they go with ``kind='entity'`` (SPEC-017)."""
-
-Area = tuple[NonNegativeInt, NonNegativeInt, PositiveInt, PositiveInt]
-"""A rectangle ``(x, y, width, height)`` in texture pixels. A plain alias, not ``type``: it stays
-inline in the JSON Schema instead of becoming a ``$defs`` entry without a description."""
 
 
 class RecolorSpec(DomainModel):
@@ -91,6 +88,9 @@ class VanillaTextureInfo(DomainModel):
     version: str = Field(description="Minecraft version it was read from.")
     size: int = Field(ge=1, description="Side in pixels (first frame for animations).")
     colors: tuple[ColorCount, ...] = Field(description="Opaque colors, most used first.")
+    drawing: Sprite | None = Field(
+        default=None, description="Its pixels as text (blocks and items up to 32 pixels)."
+    )
     preview_path: Path = Field(description="Preview sheet of the texture.")
 
 

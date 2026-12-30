@@ -20,6 +20,8 @@ The description decides *what* it is; an image decides *how it looks*. With an i
 of the length is blade, guard and handle, how wide is each one compared to the length. Turn those
 shares into pixels before drawing. From the corner (0, 31) to (31, 0) there are 32 steps: a handle
 of 30% takes 10 of them.
+**If the image is already pixel art** (you can see its square pixels), do not redraw it: see "Start
+from a drawing" below.
 Ask the user only about what changes the drawing and cannot be guessed.
 
 ## 2. Drawing, in this order
@@ -74,6 +76,25 @@ diagonal goes wrong; a `band` layer does the counting and you still choose every
 - `tip`: length of the point at `end`. The edges follow it, like a real bevel.
 
 Put a `grid` on top for what is not regular: guard, gem, chips, pommel.
+
+### Start from a drawing: `sprite`
+
+Editing a good drawing beats inventing one. Two sources:
+
+- `import_pixel_art` reads the user's pixel art image, pixel by pixel, and saves each drawing in it.
+  Look at the sheet: same silhouette, same features? If not, call it again with `pixels`.
+- Any block or item of the game, by its name (`item/mace`). Turn it into the user's item: a copy
+  with nothing changed is not a new item.
+
+A layer: `{"shape": {"type": "sprite", "name": "ogre_club", "straighten": true}}`
+
+- It brings its own colors. `colors` replaces some of them, by the characters of its legend.
+- `box` takes a part: two layers with different boxes, the second with another `x`, make a handle
+  longer or move a head. Without `x`/`y` the drawing is centered.
+- "Make it straight" means `straighten` (slides columns until the axis is at 45 degrees), **not** a
+  new drawing. Do what was asked and keep the rest as it was.
+- Small corrections: a `grid` on top, or `patch_texture`. Cut with `"erase": true`.
+- More than 16 pixels: `size` 32. Never squeeze it into 16; that is a different drawing.
 
 ## 5. Looking at the preview (every time)
 

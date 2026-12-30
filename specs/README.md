@@ -34,12 +34,13 @@ Arquitetura geral: [`../PLAN.md`](../PLAN.md).
 | [022](SPEC-022-free-drawing.md) | Desenho livre em grade e fim dos geradores procedurais | 3 | 018, 019, 020, 011, 013 | — | Review |
 | [023](SPEC-023-bands-compare.md) | Faixas calculadas e comparação com o jogo | 3 | 022 | — | Done |
 | [024](SPEC-024-in-hand-preview.md) | Prévia do item na mão | 3 | 009, 020, 023 | — | Done |
+| [025](SPEC-025-editable-drawings.md) | Importar pixel art e editar desenhos prontos | 3 | 016, 022 | — | Review |
 
 Status possíveis: `Todo` → `In progress` → `Review` → `Done` (ou `Blocked`, com motivo; `Superseded`, com a SPEC que substitui).
 
 ## Ordem sugerida
 `000 → 001 → 002 → 003 → 004 → 007 → 008 → 009 → 005 (stone, ore) → 011 → 013` (**MVP**)
-`→ 016 → 017 → 018 → 019 → 020 → 021 → 022 → 023 → 024 → 010 → 012 → 014 → 015` (a 022 substitui a 005 e a 006)
+`→ 016 → 017 → 018 → 019 → 020 → 021 → 022 → 023 → 024 → 025 → 010 → 012 → 014 → 015` (a 022 substitui a 005 e a 006)
 
 ## Template
 
