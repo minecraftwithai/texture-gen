@@ -34,6 +34,7 @@ TOOLS = {
     "download_minecraft",
     "analyze_reference",
     "list_models",
+    "get_drawing_guide",
 }
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 ORE: dict[str, Any] = {

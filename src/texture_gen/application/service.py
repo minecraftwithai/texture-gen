@@ -48,6 +48,8 @@ from texture_gen.pipeline import (
 
 DEFAULT_WORKDIR = Path("out")
 """Work dir used when none is given: ``./out/<name>/``."""
+DRAWING_GUIDE = Path(__file__).with_name("drawing_guide.md")
+"""The art guide served to Claude (package data)."""
 VANILLA_PREVIEWS = "_vanilla"
 """Subfolder of the work dir with the previews of vanilla textures."""
 REFERENCE_PREVIEWS = "_reference"
@@ -280,6 +282,10 @@ class TextureService:
     def generators(self) -> list[GeneratorInfo]:
         """The procedural generators, with parameter schemas and examples, sorted by name."""
         return list_generators()
+
+    def drawing_guide(self) -> str:
+        """The art guide for drawing textures as grids, in Markdown (SPEC-022)."""
+        return DRAWING_GUIDE.read_text(encoding="utf-8")
 
     def palettes(self) -> list[PaletteInfo]:
         """The palette presets, sorted by name."""

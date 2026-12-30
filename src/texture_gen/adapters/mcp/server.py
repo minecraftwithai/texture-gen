@@ -31,42 +31,44 @@ from texture_gen.errors import TextureGenError
 SERVER_NAME = "texture-gen"
 
 INSTRUCTIONS = """\
-Makes Minecraft (Java) textures that look like part of the game: you write a TextureSpec, the
-tool draws it and returns a preview sheet you can see.
+Makes Minecraft (Java) textures that look like part of the game. You are the artist: you draw the
+texture as rows of text (one character per pixel), the tool paints it exactly and returns a
+preview sheet you can see. Follow the user's description and images closely.
 
 Two ways, pick by what the user wants:
 
-1. Something NEW (a block, item or mob that does not exist, often from images the user sent):
-   mode='compose'. You place shapes; the tool fills them with materials in the vanilla style.
-   - materials: {"stone": {"color": "#7a7a7a", "pattern": "vanilla:block/cobblestone"},
-     "ruby": {"color": "#b3283a", "shades": 4}}. A 'vanilla:<texture>' pattern borrows the light
-     and dark drawing of a game texture (cracks: block/cobblestone, grain: block/oak_planks, metal:
-     block/iron_block, crystal: block/amethyst_block); 'noise' gives soft variation; 'flat' none.
-   - layers, painted in order: {"shape": {...}, "material": "ruby", "shading": "dome"}. Shapes in
-     texture pixels: fill, rect {x, y, width, height}, ellipse {cx, cy, rx, ry} (8, 8 = middle of
-     16 px), polygon {points}, line {points, width} (through pixel centers), pixels {points}.
-     shading 'bevel' or 'dome' lights the top left; mirror 'x' for symmetric items; erase: true
-     cuts holes.
-   - block: start with a 'fill' layer (it tiles); item: draw the silhouette (outline is added).
-   Example block: {"name": "ruby_bricks", "kind": "block", "mode": "compose", "compose":
-   {"materials": {...}, "layers": [{"material": "stone"}, {"shape": {"type": "rect", "x": 4,
-   "y": 4, "width": 8, "height": 8}, "material": "ruby", "shading": "bevel"}]}}.
-   Example item: an ellipse of 'ruby' with shading 'dome' plus a few light 'pixels' for the shine.
-   Set post.remove_orphans to false to keep single-pixel details (eyes, sparkles).
-   From the user's image: call analyze_reference first; it numbers the image's color groups
-   (ref:0 = largest) and shows them. Then set compose.reference {"path": ..., "colors": N} and
-   use "color": "ref:N" for materials (the image's colors in a vanilla-style ramp) and
-   {"type": "region", "colors": [N, ...]} shapes (the image's parts, fitted to the canvas or to
-   an optional box x/y/width/height). The preview adds REFERENCE | RESULT and the report
-   'reference_distance'; mix regions with your own shapes for details the image is too blurry
-   for.
+1. Something NEW (a block, item or mob that does not exist): mode='compose'.
+   Before the first drawing of a conversation, call get_drawing_guide (art rules and complete
+   examples). Then look at 1 or 2 similar game textures with get_vanilla_texture, for style.
+   - Draw with a 'grid' layer and a legend of exact colors ('.' = no paint):
+     {"name": "ruby", "kind": "item", "mode": "compose", "compose": {
+      "legend": {"k": "#4a0f1c", "d": "#8a1c30", "b": "#b3283a", "l": "#e0586a", "w": "#ffc4c4"},
+      "layers": [{"shape": {"type": "grid", "x": 4, "y": 4, "rows": ["..kkkk..", ".klwlbk.",
+      "klwlbbdk", "kllbbbdk", "klbbbddk", "kbbbdddk", ".kbdddk.", "..kkkk.."]}}]}}
+     Every row has the same width; a full face is 16 rows of 16. It comes out as written: no
+     outline, seam or orphan retouching unless 'post' asks for it.
+   - A block whose faces differ: compose.faces {"top": [layers], "side": [layers], ...} instead of
+     compose.layers.
+   - Materials and shapes help with backgrounds and large areas:
+     "materials": {"stone": {"color": "#7a7a7a", "pattern": "vanilla:block/cobblestone"}} borrows
+     the light and dark drawing of a game texture (grain: block/oak_planks, metal:
+     block/iron_block); 'noise' gives soft variation; "shades": 1 is the exact color. Paint one
+     with {"shape": {...}, "material": "stone", "shading": "dome"}: fill, rect {x, y, width,
+     height}, ellipse {cx, cy, rx, ry}, polygon {points}, line {points, width}, pixels {points};
+     shading 'bevel' or 'dome' lights the top left. A legend character can name a material too.
+     Layers paint in order; mirror 'x' repeats a layer mirrored; erase: true cuts holes.
+   - From the user's image: call analyze_reference first; it numbers the image's color groups
+     (ref:0 = largest) and shows them. Then set compose.reference {"path": ..., "colors": N} and
+     use "ref:N" in the legend or as a material color. {"type": "region", "colors": [N, ...]}
+     shapes give the image's parts, fitted to the canvas or to an optional box x/y/width/height:
+     a rough base to draw over with a grid. The preview adds REFERENCE | RESULT and the report
+     'reference_distance'.
    A NEW MOB: kind='entity' with compose.model = a vanilla model ('iron_golem', 'zombie',
    'creeper'; list_models gives each part's face rectangles). Layers take "part" (e.g. "head"),
    "face" (front, back, left, right, top, bottom, 'sides' strip, or 'all') and optional "cube";
-   shape coordinates are then local to the face. Paint a 'fill' per part first (no holes), then
-   details per face (eyes on head/front, with "material" emissive: true to make them glow in
-   '<name>_emissive.png'). Regions of a reference fit inside a face, so the user's image can be
-   painted on the front of a part. The preview shows the mob in 3D: FRONT | RIGHT | BACK | 3/4.
+   grids and shapes are then in that face's own coordinates. Paint a material on every part first
+   (no holes), then draw faces and details with grids. A material with emissive: true glows in
+   '<name>_emissive.png'. The preview shows the mob in 3D: FRONT | RIGHT | BACK | 3/4.
    A mob with a NEW shape: compose.model = {"parts": [...]} instead of a name. Each part has a
    name, a pivot and boxes {"origin": [x, y, z], "size": [w, h, d]} in pixels (y up, feet at
    y=0, the mob looks to -z, +x is its right; a zombie is 32 tall, its head 8x8x8). Leave "uv"
@@ -88,13 +90,15 @@ Find vanilla names with list_vanilla_textures and look at one with get_vanilla_t
 style references for compose too). If the game is not found, ask the user before calling
 download_minecraft (official client from Mojang, ~40 MB).
 
-Flow: generate_texture -> look at the preview and read the report -> adjust the spec (same spec =
-same texture) or patch_texture single pixels; at most ~3 rounds before showing the user. The PNGs
-are in the work dir (texture_paths); copy them into assets/<modid>/textures/.
+Flow: draw -> generate_texture -> LOOK at the preview and compare it with what the user asked ->
+correct the rows and generate again, as many times as you still see something wrong -> show the
+user. For a few pixels use patch_texture: the edits are kept in the saved spec ('edits'); a new
+spec without them drops them. The PNGs are in the work dir (texture_paths); copy them into
+assets/<modid>/textures/.
 
-Style: 16x16, light from the top left, 3 to 5 shades per material with a hue shift, item outline
-darker than the base color (never pure black), no orphan pixels, readable silhouette, blocks that
-tile.
+Style: 16x16, light from the top left, 2 to 4 shades per material with a hue shift, item outline
+darker than the base color (never pure black), readable silhouette, pixels in clusters and not in
+noise, blocks that tile.
 """
 
 type Size = Literal[16, 32, 64]
@@ -193,6 +197,14 @@ def build_server(
         return service.schema()
 
     @server.tool()
+    def get_drawing_guide() -> str:
+        """How to draw a good texture: art rules, how to write a grid, and complete examples.
+
+        Read it before the first drawing (mode='compose') of a conversation.
+        """
+        return service.drawing_guide()
+
+    @server.tool()
     def list_generators() -> dict[str, Any]:
         """Procedural block generators, with parameter schemas and a valid example each."""
         return {"generators": [info.model_dump(mode="json") for info in service.generators()]}
@@ -266,7 +278,10 @@ def build_server(
         texture_path: Annotated[str, Field(description="A texture PNG made by this server.")],
         edits: Annotated[list[PixelEdit], Field(description="Pixel edits, applied in order.")],
     ) -> CallToolResult:
-        """Edit single pixels of a texture, then refresh its report and preview."""
+        """Edit single pixels of a texture, then refresh its report and preview.
+
+        The edits are saved in the texture's spec ('edits'), so generating it again keeps them.
+        """
         with _tool_errors():
             return _with_preview(service.patch(policy.check(Path(texture_path)), edits))
 
