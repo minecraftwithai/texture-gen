@@ -136,6 +136,14 @@ class TextureResult(DomainModel):
         default=None,
         description="Entity painted on a model: the Blockbench project ('<name>.bbmodel').",
     )
+    block_model_paths: dict[str, Path] = Field(
+        default_factory=dict,
+        description="Block with boxes: its models for the game, '' and one per state with its own.",
+    )
+    gui_path: Path | None = Field(
+        default=None,
+        description="Pieces of a screen: the place of each one on the sheet ('<name>.gui.json').",
+    )
     exported: ExportResult | None = Field(
         default=None, description="Files written in the mod, with spec.export."
     )

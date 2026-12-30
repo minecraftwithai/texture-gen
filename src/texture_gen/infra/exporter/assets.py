@@ -14,7 +14,7 @@ from texture_gen.infra.exporter.files import (
     resources_folder,
     write_all,
 )
-from texture_gen.infra.exporter.kinds import kind_exporter
+from texture_gen.infra.exporter.registry import kind_exporter
 
 LANG = "en_us"
 """The language the game falls back to."""
@@ -82,26 +82,33 @@ class AssetsExporter:
             path = assets / "lang" / f"{LANG}.json"
             named = _named(path, kind.lang_key, export.display_name, _readable(spec.name))
             planned += [] if named is None else [named]
-        notes = list(kind.notes)
-        others = sorted(p.name for p in resources.glob("assets/*") if p.is_dir())
-        if others and not assets.is_dir() and others != ["minecraft"]:
-            known = ", ".join(others)
-            notes.insert(0, f"the mod had no assets for {export.modid!r}, only {known}: right id?")
+        return _written(planned, list(kind.notes), resources, export)
 
-        done = [file for file in planned if file.is_done()]
-        new = [file for file in planned if not file.path.exists()]
-        changed = [file for file in planned if file not in done and file not in new]
-        updated = [file for file in changed if export.overwrite or file.may_replace()]
-        skipped = [file for file in changed if file not in updated]
-        if skipped:
-            notes.insert(0, "some files are different from the ones there: overwrite=true replaces")
-        if not export.dry_run:
-            write_all([*new, *updated])
-        return ExportResult(
-            root=resources,
-            created=tuple(file.path for file in new),
-            updated=tuple(file.path for file in updated),
-            skipped=tuple(file.path for file in skipped),
-            unchanged=tuple(file.path for file in done),
-            notes=tuple(notes),
-        )
+
+def _written(
+    planned: list[PlannedFile], notes: list[str], resources: Path, export: ExportSpec
+) -> ExportResult:
+    """Write what is new or may be replaced, and say what was done with each file."""
+    assets = resources / "assets" / export.modid
+    others = sorted(p.name for p in resources.glob("assets/*") if p.is_dir())
+    if others and not assets.is_dir() and others != ["minecraft"]:
+        known = ", ".join(others)
+        notes.insert(0, f"the mod had no assets for {export.modid!r}, only {known}: right id?")
+
+    done = [file for file in planned if file.is_done()]
+    new = [file for file in planned if not file.path.exists()]
+    changed = [file for file in planned if file not in done and file not in new]
+    updated = [file for file in changed if export.overwrite or file.may_replace()]
+    skipped = [file for file in changed if file not in updated]
+    if skipped:
+        notes.insert(0, "some files are different from the ones there: overwrite=true replaces")
+    if not export.dry_run:
+        write_all([*new, *updated])
+    return ExportResult(
+        root=resources,
+        created=tuple(file.path for file in new),
+        updated=tuple(file.path for file in updated),
+        skipped=tuple(file.path for file in skipped),
+        unchanged=tuple(file.path for file in done),
+        notes=tuple(notes),
+    )

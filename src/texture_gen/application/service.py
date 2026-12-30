@@ -5,13 +5,15 @@ import json
 import os
 import re
 import tempfile
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import numpy as np
 from pydantic import ValidationError
 
+from texture_gen.application.block_files import ANY_MOD, block_models, json_text
 from texture_gen.application.layout import (
     SPEC_SUFFIX,
     TextureFiles,
@@ -24,6 +26,7 @@ from texture_gen.core.animation import is_still
 from texture_gen.core.color.presets import get_preset, list_presets
 from texture_gen.core.compose import vanilla_patterns
 from texture_gen.core.model import (
+    GECKOLIB_BONES,
     crop_parts,
     describe_model,
     hold_model,
@@ -35,6 +38,7 @@ from texture_gen.core.model import (
     posed,
     resolve_model,
     to_bbmodel,
+    with_armor,
     with_texture,
 )
 from texture_gen.core.patch import apply_patch
@@ -47,9 +51,11 @@ from texture_gen.core.preview import (
     gif_frames,
     item_sheet,
 )
+from texture_gen.core.preview.effect import film
 from texture_gen.core.preview.model3d import model_views
 from texture_gen.core.reference import analysis_sheet, cluster_colors
 from texture_gen.core.sprite import (
+    LoadSprite,
     expand_sprites,
     fewer_colors,
     import_sheet,
@@ -62,20 +68,30 @@ from texture_gen.domain.animation import Animation, frame_compose
 from texture_gen.domain.catalog import PaletteInfo
 from texture_gen.domain.chat import ChatImage
 from texture_gen.domain.color import SNAKE_CASE
+from texture_gen.domain.compose import ComposeSpec
 from texture_gen.domain.export import ExportResult
+from texture_gen.domain.gui import sheet_data
 from texture_gen.domain.hand import HeldModel
 from texture_gen.domain.model import ModelImport, ModelInfo, ModelSource, ModelSpec, Vec3
 from texture_gen.domain.patch import PixelEdit
 from texture_gen.domain.reference import ReferenceAnalysis, ReferenceColor
 from texture_gen.domain.report import Issue, Report, TextureResult
+from texture_gen.domain.sketch import rewrite_sketches, sketches
 from texture_gen.domain.spec import ExportSpec, ReferenceSpec, TextureSpec
-from texture_gen.domain.sprite import MAX_SPRITE_COLORS, MAX_SPRITE_SIDE, Sprite, SpriteImport
+from texture_gen.domain.sprite import (
+    MAX_SPRITE_COLORS,
+    MAX_SPRITE_SIDE,
+    Sprite,
+    SpriteImport,
+    SpriteShape,
+)
+from texture_gen.domain.target import GameTarget, rules_for
 from texture_gen.domain.types import Face, Mode, RGBAImage, Severity, TextureKind
 from texture_gen.domain.vanilla import (
-    ENTITY_PREFIX,
     VanillaDownload,
     VanillaTextureInfo,
     VanillaTextureList,
+    is_entity_texture,
 )
 from texture_gen.errors import ExportError, GenerationError, SpecError
 from texture_gen.infra.clipboard import (
@@ -87,12 +103,13 @@ from texture_gen.infra.clipboard import (
 from texture_gen.infra.exporter import AssetsExporter
 from texture_gen.infra.image_io import load_image, save_gif, save_png
 from texture_gen.infra.rembg_remover import RembgRemover
-from texture_gen.infra.vanilla import VanillaLibrary
+from texture_gen.infra.vanilla import VanillaKind, VanillaLibrary
 from texture_gen.pipeline import (
     PipelineContext,
     build_pipeline,
     build_review_pipeline,
     resolve_spec,
+    shown_model,
     start_context,
 )
 
@@ -112,9 +129,11 @@ IMAGES = "_images"
 """Subfolder of the work dir with the images taken from the chat (SPEC-032)."""
 MODELS = "_models"
 """Subfolder of the work dir with the imported Blockbench models (SPEC-030)."""
-ANY_MOD = "modid"
-"""Namespace of the files that are not in a mod yet."""
 MAX_PROJECT_BYTES = 64 * 1024 * 1024
+ENV_VERSION = "TEXGEN_MINECRAFT_VERSION"
+"""Minecraft version of the user's mod (SPEC-036)."""
+ENV_LOADER = "TEXGEN_MOD_LOADER"
+"""Its mod loader: forge, neoforge or fabric."""
 REFERENCE_PREVIEWS = "_reference"
 """Subfolder of the work dir with the reference analysis sheets (SPEC-019)."""
 
@@ -129,6 +148,25 @@ def register_rembg() -> None:
 
 
 register_rembg()
+
+
+def target_from_env(environ: Mapping[str, str]) -> GameTarget:
+    """The target set for the whole tool (see :data:`ENV_VERSION` and :data:`ENV_LOADER`).
+
+    Raises:
+        SpecError: Not a version number, a version that is too old or an unknown loader.
+    """
+    version, loader = environ.get(ENV_VERSION) or None, environ.get(ENV_LOADER) or None
+    try:
+        target = GameTarget.model_validate({"version": version, "loader": loader})
+    except ValidationError as exc:
+        msg = (
+            f"{ENV_VERSION}={version!r} or {ENV_LOADER}={loader!r} is not valid: use a version "
+            "such as '1.20.1' and 'forge', 'neoforge' or 'fabric'"
+        )
+        raise SpecError(msg) from exc
+    rules_for(target.version)
+    return target
 
 
 def _read_texture(path: Path) -> RGBAImage:
@@ -224,6 +262,7 @@ class TextureService:
         exporter: Exporter | None = None,
         vanilla: VanillaLibrary | None = None,
         clipboard: Clipboard | None = None,
+        target: GameTarget | None = None,
     ) -> None:
         """Create the service.
 
@@ -232,11 +271,17 @@ class TextureService:
             exporter: Writes into a mod's assets; by default the one of SPEC-010.
             vanilla: The user's Minecraft textures; by default found from the environment.
             clipboard: Where the images pasted in the chat are taken from.
+            target: Minecraft version and mod loader of the specs that do not say; by default
+                from ``TEXGEN_MINECRAFT_VERSION`` and ``TEXGEN_MOD_LOADER``.
+
+        Raises:
+            SpecError: The version or the loader set in the environment is not valid.
         """
         self._workdir = Path(workdir)
         self._exporter = exporter or AssetsExporter()
         self._vanilla = vanilla or VanillaLibrary.from_env(os.environ)
         self._clipboard = clipboard or Clipboard()
+        self._target = target or target_from_env(os.environ)
 
     def generate(self, spec: TextureSpec) -> TextureResult:
         """Make the texture described by ``spec`` and write its files.
@@ -252,7 +297,8 @@ class TextureService:
             GenerationError: A pipeline stage failed; ``stage`` names it.
             ExportError: A file cannot be written.
         """
-        resolved = resolve_spec(self._pin_compose(self._pin_vanilla(self._expand(spec))))
+        aimed = self._aim(spec)
+        resolved = resolve_spec(self._pin_compose(self._pin_vanilla(self._expand(aimed))))
         result = self._make(resolved, TextureFiles(self._workdir / resolved.name, resolved.name))
         if resolved.export is None:
             return result
@@ -265,8 +311,31 @@ class TextureService:
             load_vanilla=self._vanilla.read_texture,
             load_animation=self._vanilla.read_animation,
         )
-        ctx = pipeline.run(start_context(resolved))
+        start = replace(start_context(resolved), other_layer=self._other_layer(resolved))
+        ctx = pipeline.run(start)
         return self._write(files, resolved, ctx, files.faces(resolved))
+
+    def _other_layer(self, spec: TextureSpec) -> RGBAImage | None:
+        """The texture of the other half of the same armor, when it was made (the newest)."""
+        armor = spec.armor
+        if armor is None or armor.layer == "full":
+            return None
+        found = []
+        for path in self._workdir.glob(f"*/*{SPEC_SUFFIX}"):
+            text = path.read_text(encoding="utf-8")
+            if f'"material": "{armor.material}"' not in text:
+                continue
+            try:
+                other = TextureSpec.model_validate_json(text)
+            except ValidationError:  # written by another version of the tool
+                continue
+            texture = path.with_name(f"{other.name}.png")
+            worn = other.armor
+            if worn is None or worn.material != armor.material or not texture.is_file():
+                continue
+            if worn.layer not in (armor.layer, "full"):
+                found.append((path.stat().st_mtime, texture))
+        return load_image(max(found)[1]) if found else None
 
     def convert(
         self, image: Path, kind: TextureKind, name: str, size: int = 16, max_colors: int = 6
@@ -332,11 +401,16 @@ class TextureService:
         faces = {key: _read_texture(path) for key, path in paths.items()}
         saved = (*resolved.edits.get(face, ()), *edits)
         resolved = resolved.model_copy(update={"edits": {**resolved.edits, face: saved}})
-        if resolved.animation is not None:
-            apply_patch(np.zeros((resolved.size, resolved.size, 4), dtype=np.uint8), edits)
+        if resolved.animation is not None or sketches(resolved):
+            solid = resolved.compose is not None and resolved.compose.model is not None
+            own_size = solid or resolved.gui is not None
+            shape = faces[face].shape if own_size else (resolved.size, resolved.size, 4)
+            apply_patch(np.zeros(shape, dtype=np.uint8), edits)
             return self._make(resolved, files)
         faces[face] = apply_patch(faces[face], edits)
-        start = replace(start_context(resolved), faces=faces)
+        start = replace(
+            start_context(resolved), faces=faces, other_layer=self._other_layer(resolved)
+        )
         review = build_review_pipeline(
             resolved, load_image=load_image, load_vanilla=self._vanilla.read_texture
         )
@@ -594,10 +668,22 @@ class TextureService:
         Raises:
             ExportError: The export failed; nothing was written.
         """
+        spec = result.report.spec
+        if spec is not None:
+            aimed = self._aim(spec)
+            solid = result.item_model_path is not None or result.block_model_paths
+            if spec.rules != aimed.rules and solid:
+                msg = (
+                    f"{spec.name!r} was made for another Minecraft version: generate it again "
+                    "before exporting"
+                )
+                raise ExportError(msg)
+            report = result.report.model_copy(update={"spec": aimed})
+            result = result.model_copy(update={"report": report})
         return self._exporter.export(result, export)
 
     def export_texture(self, name: str, export: ExportSpec) -> ExportResult:
-        """The same for a texture generated before, by name.
+        """The same for a texture made before, by name.
 
         Args:
             name: The ``name`` of its spec.
@@ -621,8 +707,10 @@ class TextureService:
             msg = f"no generated texture named {name!r}: {listed}. Call generate_texture first"
             raise SpecError(msg)
         spec = TextureSpec.model_validate_json(files.spec.read_text(encoding="utf-8"))
-        textures = [*files.faces(spec).values()]
-        missing = [path.name for path in textures if not path.is_file()]
+        textures = [*files.faces(spec).values(), *files.sketches(spec).values()]
+        textures += files.particle_of(spec)
+        models = files.block_models(spec)
+        missing = [path.name for path in (*textures, *models.values()) if not path.is_file()]
         if missing:
             msg = f"{', '.join(missing)} is gone: generate {name!r} again"
             raise SpecError(msg)
@@ -635,6 +723,8 @@ class TextureService:
             animation_path=files.gif if files.gif.is_file() else None,
             model_path=files.bbmodel if files.bbmodel.is_file() else None,
             item_model_path=files.item_model if files.item_model.is_file() else None,
+            block_model_paths=models,
+            gui_path=files.gui if spec.gui is not None else None,
         )
 
     def schema(self) -> dict[str, Any]:
@@ -652,7 +742,7 @@ class TextureService:
     def vanilla_textures(
         self,
         contains: str = "",
-        kind: Literal["block", "item", "entity"] | None = None,
+        kind: VanillaKind | None = None,
         version: str | None = None,
     ) -> VanillaTextureList:
         """Vanilla texture names of the user's Minecraft, filtered by substring and kind.
@@ -660,7 +750,7 @@ class TextureService:
         Raises:
             VanillaError: The game (or that version) is not available.
         """
-        resolved = self._vanilla.resolve_version(version)
+        resolved = self._vanilla.resolve_version(version or self._target.version)
         names = self._vanilla.list_textures(resolved, contains, kind)
         return VanillaTextureList(version=resolved, textures=tuple(names))
 
@@ -672,12 +762,12 @@ class TextureService:
         Raises:
             VanillaError: The game, the version or the texture is not available.
         """
-        resolved = self._vanilla.resolve_version(version)
+        resolved = self._vanilla.resolve_version(version or self._target.version)
         img = self._vanilla.read_texture(texture, resolved)
         strip = self._vanilla.read_animation(texture, resolved)
-        if texture.startswith(ENTITY_PREFIX):
+        if is_entity_texture(texture) or texture.startswith("gui/"):
             sheet = entity_sheet(img)
-        elif texture.startswith("item/"):
+        elif texture.startswith(("item/", "particle/")):
             sheet = item_sheet(img)
         else:
             sheet = block_sheet({Face.ALL: img})
@@ -705,6 +795,28 @@ class TextureService:
 
     # ------------------------------------------------------------------ helpers
 
+    @property
+    def target(self) -> GameTarget:
+        """The Minecraft version and mod loader used when a spec does not say."""
+        return self._target
+
+    def _aim(self, spec: TextureSpec) -> TextureSpec:
+        """Write the target in the spec, and take the game's textures from that version."""
+        own = spec.target or GameTarget()
+        target = GameTarget(
+            version=own.version or self._target.version, loader=own.loader or self._target.loader
+        )
+        if target == GameTarget():
+            return spec
+        rules_for(target.version)
+        update: dict[str, Any] = {"target": target}
+        if target.version is not None:
+            for name in ("compose", "vanilla"):
+                source = getattr(spec, name)
+                if source is not None and source.version is None:
+                    update[name] = source.model_copy(update={"version": target.version})
+        return spec.model_copy(update=update)
+
     def _expand(self, spec: TextureSpec) -> TextureSpec:
         """Replace the names of sprites and models by what they are: the saved spec stands alone."""
         if spec.compose is None:
@@ -715,15 +827,27 @@ class TextureService:
             model = self._imported_model(model)
             own = spec.compose.model_copy(update={"model": model})
             spec = spec.model_copy(update={"compose": own})
+        if spec.armor is not None and isinstance(model, ModelSpec):
+            model = with_armor(model)
+            assert spec.compose is not None
+            own = spec.compose.model_copy(update={"model": model})
+            spec = spec.model_copy(update={"compose": own})
         if model is not None:
-            canvas = resolve_model(model, small=spec.kind is TextureKind.ITEM).atlas
+            canvas = resolve_model(model, small=spec.kind is not TextureKind.ENTITY).atlas
         assert spec.compose is not None
         version = spec.compose.version
 
-        def load(name: str) -> Sprite:
-            if "/" not in name:
-                return self._saved_sprite(name)
-            return sprite_from_pixels(name, self._vanilla.read_texture(name, version))
+        def load(shape: SpriteShape) -> Sprite:
+            if "/" not in shape.name:
+                return self._saved_sprite(shape.name)
+            img = self._vanilla.read_texture(shape.name, version)
+            if shape.box is not None and shape.name.startswith("gui/"):
+                x, y, width, height = shape.box  # a whole sheet has too many colors for a legend
+                only = np.zeros_like(img)
+                part = slice(y, y + height), slice(x, x + width)
+                only[part] = img[part]
+                img = only
+            return sprite_from_pixels(shape.name, img)
 
         compose = expand_sprites(spec.compose, canvas, load)
         animation = spec.animation
@@ -740,7 +864,29 @@ class TextureService:
                 faces = {face: own.faces[face][len(compose.faces[face]) :] for face in frame.faces}
                 frames.append(frame.model_copy(update={"layers": layers, "faces": faces}))
             animation = animation.model_copy(update={"frames": tuple(frames)})
-        return spec.model_copy(update={"compose": compose, "animation": animation})
+        spec = spec.model_copy(update={"compose": compose, "animation": animation})
+        return self._expand_sketches(spec, load)
+
+    def _expand_sketches(self, spec: TextureSpec, load: LoadSprite) -> TextureSpec:
+        """The same for the other drawings, whose colors join the shared legend."""
+        if spec.compose is None or not sketches(spec):
+            return spec
+        legend = dict(spec.compose.legend)
+
+        def expand(own: ComposeSpec, size: tuple[int, int] | None) -> ComposeSpec:
+            model, canvas = own.model, size or (spec.size, spec.size)
+            if isinstance(model, str) and model not in list_models():
+                model = self._imported_model(model)
+            if model is not None:
+                canvas = resolve_model(model, small=True).atlas
+            own = own.model_copy(update={"model": model, "legend": dict(legend)})
+            own = expand_sprites(own, canvas, load)
+            legend.update(own.legend)
+            return own
+
+        out = rewrite_sketches(spec, expand)
+        compose = spec.compose.model_copy(update={"legend": legend})
+        return out.model_copy(update={"compose": compose})
 
     def _saved_sprite(self, name: str) -> Sprite:
         folder = self._workdir / SPRITES
@@ -757,7 +903,7 @@ class TextureService:
     @staticmethod
     def _vanilla_sprite(texture: str, img: RGBAImage) -> Sprite | None:
         """The texture as text, for blocks and items that are small enough to read."""
-        if texture.startswith(ENTITY_PREFIX) or max(img.shape[:2]) > MAX_VANILLA_DRAWING:
+        if is_entity_texture(texture) or max(img.shape[:2]) > MAX_VANILLA_DRAWING:
             return None
         return sprite_from_pixels(texture, img)
 
@@ -821,9 +967,13 @@ class TextureService:
             )
             save_gif(images, durations, files.gif)
             animation_path = files.gif
+        elif ctx.effect is not None:
+            save_gif(*film(ctx.effect), files.gif)
+            animation_path = files.gif
         else:
             files.gif.unlink(missing_ok=True)
         written = tuple(paths.values())
+        written = (*written, *_write_sketches(files, spec, ctx))
         if ctx.emissive is not None:
             save_png(ctx.emissive, files.emissive)
             written = (*written, files.emissive)
@@ -834,14 +984,18 @@ class TextureService:
             model = resolve_model(spec.compose.model)
             project = _painted_project(model, texture)
             if project is None:
-                project = to_bbmodel(model, texture, spec.name)
+                names = GECKOLIB_BONES if spec.armor and spec.armor.layer == "full" else {}
+                project = to_bbmodel(model, texture, spec.name, names)
                 if model.source is not None:
                     report = _with_issue(report, _source_missing(model.source.path))
             _write_text(files.bbmodel, json.dumps(project, sort_keys=True, indent=2) + "\n")
             model_path = files.bbmodel
             if isinstance(spec.in_hand, HeldModel):
-                shape = hold_model(model, spec.in_hand)
-                data = item_model(model, shape, f"{ANY_MOD}:item/{spec.name}")
+                shown = shown_model(spec)[0] or model
+                shape = hold_model(shown, spec.in_hand)
+                data = item_model(
+                    shown, shape, f"{ANY_MOD}:item/{spec.name}", shelf=spec.rules.shelf
+                )
                 _write_text(files.item_model, json.dumps(data, indent=2) + "\n")
                 item_model_path = files.item_model
         _write_text(files.report, report.to_json() + "\n")
@@ -853,7 +1007,28 @@ class TextureService:
             animation_path=animation_path,
             model_path=model_path,
             item_model_path=item_model_path,
+            block_model_paths=files.block_models(spec),
+            gui_path=files.gui if spec.gui is not None else None,
         )
+
+
+def _write_sketches(
+    files: TextureFiles, spec: TextureSpec, ctx: PipelineContext
+) -> tuple[Path, ...]:
+    """The other drawings of the texture and the models of a block with boxes; gives the PNGs."""
+    written = []
+    for (key, face), path in files.sketches(spec).items():
+        save_png(ctx.extras[key][face], path)
+        written.append(path)
+    if spec.gui is not None:
+        _write_text(files.gui, json.dumps(sheet_data(spec.gui), indent=2) + "\n")
+    models, particle = block_models(files, spec, ctx)
+    for path, data in models.items():
+        _write_text(path, json_text(data))
+    if particle is not None:
+        save_png(particle, files.particle)
+        written.append(files.particle)
+    return tuple(written)
 
 
 def _write_text(path: Path, text: str) -> None:

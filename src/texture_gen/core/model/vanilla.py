@@ -32,11 +32,11 @@ class VanillaModel:
 
     Attributes:
         model: The boxes and atlas size.
-        texture: The vanilla texture, e.g. ``'entity/iron_golem/iron_golem'``.
+        texture: The vanilla texture, e.g. ``'entity/iron_golem/iron_golem'``, if it has one.
     """
 
     model: ModelSpec
-    texture: str
+    texture: str | None
 
 
 def _cube(offset: Vec3, box: _Box, *, mirror: bool = False, inflate: float = 0.0) -> CubeSpec:
@@ -127,7 +127,66 @@ def _creeper() -> ModelSpec:
     )
 
 
+def _armor_boxes(
+    head: tuple[str, float] | None,
+    body: tuple[str, float],
+    leg: tuple[str, float, tuple[int, int]],
+) -> tuple[PartSpec, ...]:
+    """Boxes of worn armor (Minecraft 1.20.1): the ones of a player, larger."""
+    limb = (4, 12, 4)
+    here = (0.0, 0.0, 0.0)
+    corner = (-4.0, -8.0, -4.0)
+    parts = []
+    if head is not None:
+        name, gap = head
+        parts += [
+            _part(name, here, ((0, 0), corner, (8, 8, 8)), inflate=gap, overlay=True),
+            _part(
+                f"{name}_outer", here, ((32, 0), corner, (8, 8, 8)), inflate=gap + 0.5, overlay=True
+            ).model_copy(update={"parent": name}),
+        ]
+    name, gap = body
+    trunk = ((16, 16), (-4.0, 0.0, -2.0), (8, 12, 4))
+    parts.append(_part(name, here, trunk, inflate=gap, overlay=True))
+    if head is not None:
+        right, left = ((40, 16), (-3.0, -2.0, -2.0), limb), ((40, 16), (-1.0, -2.0, -2.0), limb)
+        parts += [
+            _part("right_sleeve", (-5.0, 2.0, 0.0), right, inflate=gap, overlay=True),
+            _part("left_sleeve", (5.0, 2.0, 0.0), left, mirror=True, inflate=gap, overlay=True),
+        ]
+    return (*parts, *_armor_legs(*leg))
+
+
+def _armor_legs(name: str, gap: float, uv: tuple[int, int]) -> tuple[PartSpec, ...]:
+    box = (uv, (-2.0, 0.0, -2.0), (4, 12, 4))
+    return (
+        _part(f"right_{name}", (-1.9, 12.0, 0.0), box, inflate=gap, overlay=True),
+        _part(f"left_{name}", (1.9, 12.0, 0.0), box, mirror=True, inflate=gap, overlay=True),
+    )
+
+
+def _armor(parts: tuple[PartSpec, ...], height: int = 32) -> ModelSpec:
+    return ModelSpec(texture_width=64, texture_height=height, parts=parts)
+
+
+_OUTER = _armor_boxes(("helmet", 1.0), ("chestplate", 1.0), ("boot", 0.9, (0, 16)))
+_LEGGINGS = _armor_boxes(None, ("belt", 0.5), ("legging", 0.4, (0, 16)))
+
+
+def _armor_full() -> ModelSpec:
+    """Every piece in one texture: the outer layer where it always is, and the legs below."""
+    parts = []
+    for part in (*_OUTER, *_armor_legs("legging", 0.4, (0, 32))):
+        left = part.name.startswith("left_")
+        owner = part.name.replace("left_", "right_") if left else None
+        parts.append(part.model_copy(update={"texture_from": owner}))
+    return _armor(tuple(parts), 64)
+
+
 _MODELS = {
+    "armor_full": VanillaModel(_armor_full(), None),
+    "armor_leggings": VanillaModel(_armor(_LEGGINGS), "models/armor/iron_layer_2"),
+    "armor_outer": VanillaModel(_armor(_OUTER), "models/armor/iron_layer_1"),
     "creeper": VanillaModel(_creeper(), "entity/creeper/creeper"),
     "iron_golem": VanillaModel(_iron_golem(), "entity/iron_golem/iron_golem"),
     "zombie": VanillaModel(_zombie(), "entity/zombie/zombie"),

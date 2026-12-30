@@ -221,22 +221,29 @@ def _element(
     }
 
 
-def item_model(model: ModelSpec, shape: HeldShape, texture: str) -> dict[str, Any]:
+def model_elements(model: ModelSpec, shape: HeldShape) -> list[dict[str, Any]]:
+    """The ``elements`` of a model of the game: one for each box with some face."""
+    height, width = model.atlas
+    texel = (_UV_SIDE / width, _UV_SIDE / height) * 2
+    return [
+        _element(cube, shape, _rotation(part, shape), texel)
+        for part in posed(model).parts
+        for cube in part.cubes
+        if face_uv(cube)
+    ]
+
+
+def item_model(
+    model: ModelSpec, shape: HeldShape, texture: str, *, shelf: bool = True
+) -> dict[str, Any]:
     """The item model of the game (``models/item/<name>.json``).
 
     Args:
         model: The placed model.
         shape: Where it goes in the hand, see :func:`hold_model`.
         texture: Its texture for the game, e.g. ``"mymod:item/ogre_club_in_hand"``.
+        shelf: Write the pose for the shelf (the game has none before 1.21.9).
     """
-    height, width = model.atlas
-    texel = (_UV_SIDE / width, _UV_SIDE / height) * 2
-    elements = [
-        _element(cube, shape, _rotation(part, shape), texel)
-        for part in posed(model).parts
-        for cube in part.cubes
-        if face_uv(cube)
-    ]
     display = {
         name: {
             "rotation": list(pose.rotation),
@@ -244,9 +251,10 @@ def item_model(model: ModelSpec, shape: HeldShape, texture: str) -> dict[str, An
             "scale": [pose.scale] * 3,
         }
         for name, pose in shape.displays.items()
+        if shelf or name != "on_shelf"
     }
     return {
         "textures": {"texture": texture, "particle": "#texture"},
-        "elements": elements,
+        "elements": model_elements(model, shape),
         "display": display,
     }

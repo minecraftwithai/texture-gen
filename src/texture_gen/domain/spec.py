@@ -6,7 +6,7 @@ Cross-field rules are field validators on the dependent field, so errors point a
 """
 
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
 from pydantic import (
     Field,
@@ -17,17 +17,23 @@ from pydantic import (
 )
 
 from texture_gen.domain.animation import Animation, frame_compose
+from texture_gen.domain.armor import ARMOR_MODELS, ArmorSpec
 from texture_gen.domain.base import DomainModel
+from texture_gen.domain.block import BlockSpec
 from texture_gen.domain.color import SNAKE_CASE, Color, PaletteSpec
-from texture_gen.domain.compose import ComposeSpec
+from texture_gen.domain.compose import ONE_DRAWING, ComposeSpec
+from texture_gen.domain.gui import GuiSpec
 from texture_gen.domain.hand import HandPose, HeldModel, HeldParent
+from texture_gen.domain.particle import PARTICLE_SIZE, ParticleSpec
 from texture_gen.domain.patch import PixelEdit
 from texture_gen.domain.sizes import MAX_SIZE
+from texture_gen.domain.sketch import main_sketch, sketches
+from texture_gen.domain.target import GameRules, GameTarget, Loader, rules_for
 from texture_gen.domain.types import Face, LightDirection, Mode, TextureKind
-from texture_gen.domain.vanilla import ENTITY_PREFIX, VanillaSpec
+from texture_gen.domain.vanilla import VanillaSpec, is_entity_texture
 
 MODID_PATTERN = r"^[a-z0-9_.-]+$"
-COMPARE_PATTERN = r"^(block|item)/[a-z0-9_]+(/[a-z0-9_]+)*$"
+COMPARE_PATTERN = r"^(block|item|particle|gui)/[a-z0-9_]+(/[a-z0-9_]+)*$"
 _REMOVED_MODE = "describe"
 _REMOVED_FIELDS = ("faces", "shape")
 
@@ -51,7 +57,7 @@ def _check_entity_prefix(field: str, texture: str, kind: TextureKind) -> None:
     Raises:
         ValueError: The prefix and the kind do not match, with what to use instead.
     """
-    is_entity = texture.startswith(ENTITY_PREFIX)
+    is_entity = is_entity_texture(texture)
     if is_entity and kind is not TextureKind.ENTITY:
         msg = f"'{field}' {texture!r} is an entity texture: set kind='entity'"
         raise ValueError(msg)
@@ -191,8 +197,12 @@ class ExportSpec(DomainModel):
             "else 'simple'. It must match the block's code."
         ),
     )
-    item_definitions: bool = Field(
-        default=True, description="Write items/<name>.json, for Minecraft 1.21.4 and later."
+    item_definitions: bool | None = Field(
+        default=None,
+        description=(
+            "Write items/<name>.json, which Minecraft needs from 1.21.4 on. Null: by the version "
+            "in 'target'."
+        ),
     )
 
 
@@ -210,9 +220,10 @@ class TextureSpec(DomainModel):
     )
     kind: TextureKind = Field(
         description=(
-            "'item', 'block' or 'entity' (a mob texture atlas: mode='vanilla' to recolor one, "
-            "mode='compose' with compose.model to paint a new one). An item with compose.model is "
-            "3D in the hand."
+            "'item', 'block', 'particle', 'gui' (pieces of a screen) or 'entity' (a mob texture "
+            "atlas: mode='vanilla' to recolor one, mode='compose' with compose.model to paint a "
+            "new one). An item with compose.model is 3D in the hand; a block with one has its "
+            "shape."
         )
     )
     size: int = Field(
@@ -221,8 +232,9 @@ class TextureSpec(DomainModel):
         le=MAX_SIZE,
         description=(
             "Texture size in pixels (square). Any size works, but prefer the game's own: 16 "
-            "(almost every item and block) or 32 (more detail); 64 is rare. Ignored for "
-            "kind='entity' and 3D items, which keep the size of the vanilla texture or model."
+            "(almost every item and block) or 32 (more detail); 64 is rare; particles are 8 "
+            "unless you say. Ignored for kind='entity' and models, which keep the size of the "
+            "vanilla texture or model."
         ),
     )
     seed: int = Field(
@@ -253,6 +265,36 @@ class TextureSpec(DomainModel):
         default=None,
         validate_default=True,
         description="Layers and materials. Required when mode='compose', not allowed otherwise.",
+    )
+    block: BlockSpec | None = Field(
+        default=None,
+        description=(
+            "Blocks with more than a main drawing: 'states' (lit, broken), 'placement', and "
+            "plants ('shape', 'upper', 'stages', 'potted')."
+        ),
+    )
+    particle: ParticleSpec | None = Field(
+        default=None,
+        description=(
+            "kind='particle': its 'frames' (drawings), and its 'motion', which the preview plays "
+            "and the mod gets as numbers."
+        ),
+    )
+    gui: GuiSpec | None = Field(
+        default=None,
+        description=(
+            "kind='gui' with mode='compose': the pieces of a screen (panel, button, bar, slot, "
+            "icon), each with its size, states and borders. They share compose.legend; "
+            "compose.layers stays empty."
+        ),
+    )
+    armor: ArmorSpec | None = Field(
+        default=None,
+        description=(
+            "Worn armor (kind='entity'): {'material': 'salamander', 'layer': 'outer'}, painted on "
+            "the model 'armor_outer' (or 'leggings' on 'armor_leggings'). The preview shows it on "
+            "a player. The icons of the inventory are four items apart."
+        ),
     )
     downscale: DownscaleSpec = Field(
         default_factory=DownscaleSpec, description="Downscaling of the reference image."
@@ -295,6 +337,13 @@ class TextureSpec(DomainModel):
             "spec to drop the edits."
         ),
     )
+    target: GameTarget | None = Field(
+        default=None,
+        description=(
+            "Minecraft version and mod loader the files are for, e.g. {'version': '1.20.1', "
+            "'loader': 'forge'}. Null: what is set in the tool."
+        ),
+    )
     export: ExportSpec | None = Field(
         default=None,
         description=(
@@ -318,12 +367,19 @@ class TextureSpec(DomainModel):
                 "mode='vanilla'"
             )
             raise ValueError(msg)
-        return {key: value for key, value in data.items() if key not in _REMOVED_FIELDS}
+        data = {key: value for key, value in data.items() if key not in _REMOVED_FIELDS}
+        if data.get("kind") == TextureKind.PARTICLE:
+            return {"size": PARTICLE_SIZE} | data
+        return data
 
     @field_validator("mode")
     @classmethod
     def _entity_modes(cls, value: Mode, info: ValidationInfo) -> Mode:
         entity_modes = (Mode.VANILLA, Mode.COMPOSE)
+        kind = info.data.get("kind")
+        if kind in (TextureKind.PARTICLE, TextureKind.GUI) and value is Mode.REFERENCE:
+            msg = f"kind='{kind}' is drawn with mode='compose' (or recolored with mode='vanilla')"
+            raise ValueError(msg)
         if info.data.get("kind") is TextureKind.ENTITY and value not in entity_modes:
             msg = (
                 "entities use mode='vanilla' (recolor e.g. 'entity/zombie/zombie') or "
@@ -384,8 +440,14 @@ class TextureSpec(DomainModel):
                 "(a mob moves with its model)"
             )
             raise ValueError(msg)
+        if info.data.get("kind") is TextureKind.GUI:
+            msg = "'animation' is for items and blocks: draw the moments of a piece as 'states'"
+            raise ValueError(msg)
+        if info.data.get("kind") is TextureKind.PARTICLE:
+            msg = "the game does not animate particle images: use particle.frames and 'motion'"
+            raise ValueError(msg)
         if _is_3d(info):
-            msg = "'animation' is for flat items and blocks, not for a 3D item"
+            msg = "'animation' is for flat items and cubes, not for a 3D item or block"
             raise ValueError(msg)
         mode = info.data.get("mode")
         if isinstance(value, str):
@@ -416,7 +478,7 @@ class TextureSpec(DomainModel):
             msg = "'compare_with' is only for items and blocks: the 3D views show a mob"
             raise ValueError(msg)
         if value is not None and _is_3d(info):
-            msg = "'compare_with' compares flat drawings: use it on the icon of a 3D item"
+            msg = "'compare_with' compares flat drawings, not models: use it on the item's icon"
             raise ValueError(msg)
         return value
 
@@ -459,14 +521,139 @@ class TextureSpec(DomainModel):
                 "'iron_golem', 'zombie' or 'creeper' (see list_models)"
             )
             raise ValueError(msg)
-        is_block = info.data.get("kind") is TextureKind.BLOCK
-        if value is not None and is_block and value.model is not None:
-            msg = "compose.model is only used with kind='entity' or kind='item'; remove it"
-            raise ValueError(msg)
         if value is not None and value.faces and info.data.get("kind") is not TextureKind.BLOCK:
             msg = "compose.faces is only for kind='block'; use compose.layers"
             raise ValueError(msg)
+        flat = info.data.get("kind") in (TextureKind.PARTICLE, TextureKind.GUI)
+        if value is not None and value.model and flat:
+            msg = f"kind='{info.data['kind']}' is flat: remove compose.model"
+            raise ValueError(msg)
+        if value is not None and value.faces and value.model is not None:
+            msg = "a block takes compose.faces (a cube) or compose.model (boxes), not both"
+            raise ValueError(msg)
         return value
+
+    @field_validator("block")
+    @classmethod
+    def _block_matches_kind(cls, value: BlockSpec | None, info: ValidationInfo) -> BlockSpec | None:
+        if value is None:
+            return value
+        if info.data.get("kind") is not TextureKind.BLOCK:
+            msg = "'block' is only for kind='block'; remove it"
+            raise ValueError(msg)
+        drawn = [name for name in ("states", "upper", "stages") if getattr(value, name)]
+        if drawn and info.data.get("mode") is not Mode.COMPOSE:
+            msg = f"block.{drawn[0]} are drawn with the legend of 'compose': use mode='compose'"
+            raise ValueError(msg)
+        compose = info.data.get("compose")
+        if value.shape is not None and compose is not None and (compose.model or compose.faces):
+            msg = "a plant (block.shape) is one flat drawing: use compose.layers, no model or faces"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("particle")
+    @classmethod
+    def _particle_matches_kind(
+        cls, value: ParticleSpec | None, info: ValidationInfo
+    ) -> ParticleSpec | None:
+        if value is not None and info.data.get("kind") is not TextureKind.PARTICLE:
+            msg = "'particle' is only for kind='particle'; remove it"
+            raise ValueError(msg)
+        if value is not None and value.frames and info.data.get("mode") is not Mode.COMPOSE:
+            msg = "particle.frames are drawn with the legend of 'compose': use mode='compose'"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("gui")
+    @classmethod
+    def _gui_matches_kind(cls, value: GuiSpec | None, info: ValidationInfo) -> GuiSpec | None:
+        if value is None:
+            return value
+        if info.data.get("kind") is not TextureKind.GUI:
+            msg = "'gui' is only for kind='gui'; remove it"
+            raise ValueError(msg)
+        compose = info.data.get("compose")
+        if "compose" in info.data and compose is None:
+            msg = "gui.pieces are drawn with the legend of 'compose': use mode='compose'"
+            raise ValueError(msg)
+        if compose is not None and compose.layers:
+            msg = "with gui.pieces, each piece has its own 'layers': leave compose.layers empty"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("armor")
+    @classmethod
+    def _armor_matches_model(
+        cls, value: ArmorSpec | None, info: ValidationInfo
+    ) -> ArmorSpec | None:
+        if value is None:
+            return value
+        if info.data.get("kind") is not TextureKind.ENTITY:
+            msg = "'armor' is worn armor: use kind='entity' (its icons are plain items)"
+            raise ValueError(msg)
+        compose, wanted = info.data.get("compose"), ARMOR_MODELS[value.layer]
+        if compose is None:
+            if value.layer == "full":
+                msg = "armor.layer='full' is painted: use mode='compose', or 'outer' or 'leggings'"
+                raise ValueError(msg)
+            return value
+        if value.layer == "full" and compose.model not in ARMOR_MODELS.values():
+            return value
+        if compose.model != wanted:
+            msg = (
+                f"armor.layer={value.layer!r} is painted on compose.model={wanted!r}. New 3D parts "
+                "need layer='full'"
+            )
+            raise ValueError(msg)
+        return value
+
+    @model_validator(mode="after")
+    def _armor_model_says_whose(self) -> Self:
+        model = None if self.compose is None else self.compose.model
+        if self.armor is None and model in ARMOR_MODELS.values():
+            msg = (
+                f"compose.model={model!r} is worn armor: add 'armor', e.g. {{'material': "
+                "'salamander', 'layer': 'outer'}"
+            )
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _a_screen_has_pieces(self) -> Self:
+        if self.kind is TextureKind.GUI and self.compose is not None and self.gui is None:
+            msg = (
+                "kind='gui' needs 'gui', e.g. {'pieces': [{'name': 'node', 'size': [26, 26], "
+                "'layers': [...]}]}"
+            )
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _every_drawing_fits(self) -> Self:
+        drawn = sketches(self)
+        empty = self.compose is not None and not self.compose.named_layers()
+        if empty and (not drawn or main_sketch(self) is None):
+            raise ValueError(ONE_DRAWING)
+        return self
+
+    @property
+    def is_plant(self) -> bool:
+        """Whether it is a block made of crossed or lying blades."""
+        return self.block is not None and self.block.shape is not None
+
+    @property
+    def rules(self) -> GameRules:
+        """What the files look like in the Minecraft version of ``target``.
+
+        Raises:
+            SpecError: The version is too old.
+        """
+        return rules_for(None if self.target is None else self.target.version)
+
+    @property
+    def loader(self) -> Loader | None:
+        """The mod loader, when it is known."""
+        return None if self.target is None else self.target.loader
 
     @classmethod
     def json_schema(cls) -> dict[str, Any]:

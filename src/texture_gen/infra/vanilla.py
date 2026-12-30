@@ -22,7 +22,7 @@ from PIL import Image, UnidentifiedImageError
 
 from texture_gen.domain.animation import Strip, Timing
 from texture_gen.domain.types import RGBAImage
-from texture_gen.domain.vanilla import VanillaDownload
+from texture_gen.domain.vanilla import VanillaDownload, is_entity_texture
 from texture_gen.errors import VanillaError
 
 MANIFEST_URL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
@@ -112,6 +112,13 @@ def _strip(img: RGBAImage, section: dict[str, Any]) -> Strip | None:
     if len(frames) < 2:  # noqa: PLR2004
         return None
     return Strip(frames, Timing.from_mcmeta(section, len(frames)))
+
+
+VanillaKind = Literal["block", "item", "entity", "particle", "gui"]
+
+
+def _is_kind(name: str, kind: str) -> bool:
+    return is_entity_texture(name) if kind == "entity" else name.startswith(f"{kind}/")
 
 
 class VanillaLibrary:
@@ -207,7 +214,7 @@ class VanillaLibrary:
         self,
         version: str | None = None,
         contains: str = "",
-        kind: Literal["block", "item", "entity"] | None = None,
+        kind: VanillaKind | None = None,
     ) -> list[str]:
         """Texture names (``block/stone``) of a version, filtered by substring and kind, sorted."""
         with zipfile.ZipFile(self._installed(version).jar) as jar:
@@ -217,9 +224,7 @@ class VanillaLibrary:
                 if entry.startswith(TEXTURES_PREFIX) and entry.endswith(".png")
             ]
         return sorted(
-            name
-            for name in names
-            if contains in name and (kind is None or name.startswith(f"{kind}/"))
+            name for name in names if contains in name and (kind is None or _is_kind(name, kind))
         )
 
     def read_texture(self, texture: str, version: str | None = None) -> RGBAImage:

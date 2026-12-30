@@ -67,7 +67,14 @@ def test_vanilla_models_fit_without_overlaps(name: str) -> None:
 
 
 def test_vanilla_model_sizes_and_textures() -> None:
-    assert list_models() == ["creeper", "iron_golem", "zombie"]
+    assert list_models() == [
+        "armor_full",
+        "armor_leggings",
+        "armor_outer",
+        "creeper",
+        "iron_golem",
+        "zombie",
+    ]
     golem = get_model("iron_golem")
     assert golem.texture == "entity/iron_golem/iron_golem"
     assert (golem.model.texture_width, golem.model.texture_height) == (128, 128)

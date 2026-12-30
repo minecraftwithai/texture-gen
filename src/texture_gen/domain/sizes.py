@@ -7,6 +7,7 @@ MAX_SIZE = 4096
 GAME_SIZES: dict[TextureKind, tuple[int, ...]] = {
     TextureKind.ITEM: (16, 32),
     TextureKind.BLOCK: (16, 32, 64),
+    TextureKind.PARTICLE: (8, 16, 32),
 }
 """Sizes of the game's own item and block textures (counted in Minecraft 26.4.1)."""
 LARGE_SIZE = 128
@@ -16,5 +17,5 @@ MIP_STEP = 16
 
 
 def nearest_game_size(kind: TextureKind, size: int) -> int:
-    """The game's size closest to ``size`` for items and blocks (ties: the larger one)."""
+    """The game's size closest to ``size`` for a flat texture (ties: the larger one)."""
     return min(GAME_SIZES[kind], key=lambda known: (abs(known - size), -known))

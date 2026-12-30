@@ -13,6 +13,7 @@ from conftest import GoldenCheck
 from helpers.vanilla import install
 from texture_gen.adapters.mcp.server import INSTRUCTIONS
 from texture_gen.application import TextureService
+from texture_gen.domain.sketch import sketches
 from texture_gen.domain.spec import TextureSpec
 from texture_gen.infra.vanilla import VanillaLibrary
 
@@ -37,11 +38,12 @@ def _instruction_specs() -> list[dict[str, Any]]:
 def test_guide_examples_work(service: TextureService) -> None:
     blocks = re.findall(r"```json\n(.*?)```", service.drawing_guide(), flags=re.DOTALL)
     specs = [TextureSpec.model_validate_json(block) for block in blocks]
-    kinds = ["item", "item", "block", "item", "item", "entity", "entity"]
+    kinds = [*["item"] * 4, "block", "block", "entity", "entity", "gui", "particle"]
     assert sorted(str(spec.kind) for spec in specs) == sorted(kinds)
     for spec in specs:
         assert spec.compose is not None
-        assert spec.compose.is_drawn or spec.compose.model is not None
+        drawn = [spec.compose, *(sketch.compose for sketch in sketches(spec))]
+        assert any(one.is_drawn or one.model is not None for one in drawn)
         assert service.generate(spec).report.passed
 
 

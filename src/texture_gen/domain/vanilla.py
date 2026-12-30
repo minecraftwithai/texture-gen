@@ -8,16 +8,22 @@ from typing import Literal
 
 from pydantic import Field
 
+from texture_gen.domain.armor import ARMOR_PREFIX
 from texture_gen.domain.base import Area, DomainModel
 from texture_gen.domain.color import Color
 from texture_gen.domain.sprite import Sprite
 
-TEXTURE_PATTERN = r"^(block|item|entity)/[a-z0-9_]+(/[a-z0-9_]+)*$"
-"""Vanilla texture name: ``block/<name>``, ``item/<name>`` or ``entity/<path>`` (inside textures/,
-no .png)."""
+TEXTURE_PATTERN = r"^(block|item|entity|particle|gui|models/armor)/[a-z0-9_]+(/[a-z0-9_]+)*$"
+"""Vanilla texture name: ``block/<name>``, ``item/<name>``, ``entity/<path>``, ``particle/<name>``,
+``gui/<path>`` or ``models/armor/<name>`` (inside textures/, no .png)."""
 VERSION_PATTERN = r"^[0-9A-Za-z][0-9A-Za-z_.+-]*$"
 ENTITY_PREFIX = "entity/"
 """Prefix of entity textures; they go with ``kind='entity'`` (SPEC-017)."""
+
+
+def is_entity_texture(name: str) -> bool:
+    """Whether a game texture goes around a body: a mob's, or worn armor (SPEC-039)."""
+    return name.startswith((ENTITY_PREFIX, ARMOR_PREFIX))
 
 
 class RecolorSpec(DomainModel):
@@ -53,7 +59,8 @@ class VanillaSpec(DomainModel):
         pattern=TEXTURE_PATTERN,
         description=(
             "Vanilla texture, e.g. 'block/diamond_ore', 'item/diamond_sword' or "
-            "'entity/zombie/zombie' (entities need kind='entity')."
+            "'entity/zombie/zombie' (entities need kind='entity'). Worn armor: "
+            "'models/armor/iron_layer_1', or 'entity/equipment/humanoid/iron' from 1.21.2 on."
         ),
     )
     version: str | None = Field(

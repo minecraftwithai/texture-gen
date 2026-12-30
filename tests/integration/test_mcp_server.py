@@ -369,7 +369,14 @@ async def test_list_models_tool(server: MCPServer) -> None:
         result = await client.call_tool("list_models", {})
         assert not result.is_error, _text(result)
         models = json.loads(_text(result))
-        assert [m["name"] for m in models] == ["creeper", "iron_golem", "zombie"]
+        assert [m["name"] for m in models] == [
+            "armor_full",
+            "armor_leggings",
+            "armor_outer",
+            "creeper",
+            "iron_golem",
+            "zombie",
+        ]
         assert models[0]["parts"][0]["cubes"][0]["faces"]["front"] == [8, 8, 8, 8]
         made = await client.call_tool("generate_texture", {"spec": frost_creeper()})
         summary = _check_preview(made)

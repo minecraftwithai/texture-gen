@@ -88,7 +88,7 @@ def test_the_weapon_of_a_mob_becomes_an_item(service: TextureService, tmp_path: 
 @pytest.mark.parametrize(
     ("changes", "message"),
     [
-        ({"kind": "block"}, "only used with kind='entity' or kind='item'"),
+        ({"kind": "block", "in_hand": {"tip": "up"}}, "only for kind='item'"),
         ({"compare_with": "item/iron_sword"}, "compares flat drawings"),
         ({"animation": {"effects": [{"type": "pulse"}]}}, "not for a 3D item"),
         (

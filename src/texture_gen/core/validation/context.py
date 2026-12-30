@@ -14,6 +14,13 @@ from texture_gen.domain.types import TextureKind
 _BLACK = (0, 0, 0)
 
 
+def _checked_as(spec: TextureSpec, model: ModelSpec | None) -> TextureKind:
+    """The kind whose rules apply: a model has an atlas, and a plant is drawn like an item."""
+    if model is not None:
+        return TextureKind.ENTITY
+    return TextureKind.ITEM if spec.is_plant else spec.kind
+
+
 @dataclass(frozen=True, eq=False)
 class ValidationContext:
     """Inputs of the rules other than the image. Build it with :meth:`from_spec` when there is one.
@@ -56,11 +63,11 @@ class ValidationContext:
         color = spec.post.outline_color
         drawn = spec.compose is not None and spec.compose.is_drawn
         return cls(
-            kind=spec.kind if model is None else TextureKind.ENTITY,  # an atlas, not a drawing
+            kind=_checked_as(spec, model),
             palette=palette,
             max_colors=spec.post.max_colors,
             reference_mask=reference_mask,
-            expect_seamless=spec.post.tiling != "none" or drawn,
+            expect_seamless=not spec.is_plant and (spec.post.tiling != "none" or drawn),
             drawn=drawn,
             allow_black_outline=(
                 spec.post.outline == "single" and color is not None and color.rgba[:3] == _BLACK

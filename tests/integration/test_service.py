@@ -444,7 +444,14 @@ def test_guided_compose_reproduces(service: TextureService, tmp_path: Path) -> N
 def test_models_list_the_face_rectangles(service: TextureService) -> None:
     """SPEC-020 CA8."""
     models = {info.name: info for info in service.models()}
-    assert sorted(models) == ["creeper", "iron_golem", "zombie"]
+    assert sorted(models) == [
+        "armor_full",
+        "armor_leggings",
+        "armor_outer",
+        "creeper",
+        "iron_golem",
+        "zombie",
+    ]
     creeper = models["creeper"]
     assert (creeper.width, creeper.height, creeper.texture) == (64, 32, "entity/creeper/creeper")
     head = next(part for part in creeper.parts if part.name == "head")
