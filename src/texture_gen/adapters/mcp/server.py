@@ -28,9 +28,11 @@ from texture_gen.domain.model import ModelImport, ModelSpec
 from texture_gen.domain.patch import PixelEdit
 from texture_gen.domain.reference import ReferenceAnalysis
 from texture_gen.domain.report import TextureResult
+from texture_gen.domain.screen import Override, ScreenResult, ScreenSpec
 from texture_gen.domain.sizes import MAX_SIZE
 from texture_gen.domain.spec import MODID_PATTERN, ExportSpec, TextureSpec
 from texture_gen.domain.sprite import MAX_SPRITE_SIDE, SpriteImport
+from texture_gen.domain.target import GameTarget
 from texture_gen.domain.types import TextureKind
 from texture_gen.domain.vanilla import VanillaTextureInfo
 from texture_gen.errors import TextureGenError
@@ -74,6 +76,11 @@ Pick by what the user has:
 - A Blockbench model (.bbmodel), whole or one part: import_model.
 - An item that is 3D in the hand: kind='item' with compose.model, plus its flat icon.
 - Something that glows, flows or burns: a good still drawing first, then 'animation'.
+- A block that is not a cube, or changes (lit, broken): kind='block' with compose.model, 'block'
+  {"states": {"lit=true": {"layers": [...]}}}. Plants: 'block' {"shape": "cross"}, with 'stages'.
+- Worn armor: kind='entity' on 'armor_outer' and 'armor_leggings', with 'armor'.
+- Particles: kind='particle', 'frames' and how they move; a GIF plays the effect.
+- Screens: kind='gui' for the pieces (panel, button, bar), then preview_screen to put them together.
 
 Look at it better: "compare_with": "item/diamond_sword" puts the closest game texture beside it;
 "in_hand": "handheld" (tools) or "generated" shows it in the player's hand.
@@ -90,6 +97,21 @@ outline), clusters and not noise, blocks that tile.
 
 MAX_LISTED_TEXTURES = 300
 """Most texture names returned by list_vanilla_textures (the count says how many matched)."""
+
+
+def _target_text(target: GameTarget) -> str:
+    """What the instructions say about the user's Minecraft."""
+    if target == GameTarget():
+        return (
+            "\nThe files are for the newest Minecraft installed. A mod for another one: set "
+            '"target": {"version": "1.20.1", "loader": "forge"} in the spec.\n'
+        )
+    version = target.version or "the newest installed"
+    loader = "" if target.loader is None else f" with {target.loader}"
+    return (
+        f"\nThe user's mods are for Minecraft {version}{loader}: game textures and files are "
+        "already the ones of that version. Another one: 'target' in the spec.\n"
+    )
 
 
 @contextmanager
@@ -115,6 +137,11 @@ def _summary(result: TextureResult) -> str:
         summary["animation_path"] = str(result.animation_path)
     if result.model_path is not None:
         summary["model_path"] = str(result.model_path)
+    if result.gui_path is not None:
+        summary["gui_path"] = str(result.gui_path)
+    if result.block_model_paths:
+        paths = result.block_model_paths.values()
+        summary["block_model_paths"] = [str(path) for path in paths]
     if result.exported is not None:
         summary["exported"] = result.exported.model_dump(mode="json")
     if result.item_model_path is not None:
@@ -389,7 +416,7 @@ def _add_model_tools(server: MCPServer, service: TextureService, policy: PathPol
 def _add_export_tool(server: MCPServer, service: TextureService, policy: PathPolicy) -> None:
     @server.tool(structured_output=False)
     def export_texture(  # noqa: PLR0913, PLR0917
-        name: Annotated[str, Field(description="A generated texture, by the 'name' of its spec.")],
+        name: Annotated[str, Field(description="A generated texture or screen, by its 'name'.")],
         modid: Annotated[
             str, Field(pattern=MODID_PATTERN, description="The mod's id, e.g. 'ogremod'.")
         ],
@@ -409,8 +436,9 @@ def _add_export_tool(server: MCPServer, service: TextureService, policy: PathPol
             Field(description="'axis' for logs and pillars; 'auto' turns blocks with a front."),
         ] = "auto",
         item_definitions: Annotated[
-            bool, Field(description="False for mods of Minecraft before 1.21.4.")
-        ] = True,
+            bool | None,
+            Field(description="items/<name>.json. Null: by the Minecraft version of the mod."),
+        ] = None,
     ) -> CallToolResult:
         """Put a finished texture in the user's mod: PNG, models, blockstate and name.
 
@@ -432,6 +460,50 @@ def _add_export_tool(server: MCPServer, service: TextureService, policy: PathPol
             return _export_result(service.export_texture(name, export), export)
 
 
+def _screen_result(result: ScreenResult) -> CallToolResult:
+    image = base64.b64encode(result.preview_path.read_bytes()).decode("ascii")
+    text = json.dumps(result.model_dump(mode="json"), ensure_ascii=False)
+    return CallToolResult(
+        content=[
+            TextContent(type="text", text=text),
+            ImageContent(type="image", data=image, mime_type="image/png"),
+        ]
+    )
+
+
+def _add_screen_tool(server: MCPServer, service: TextureService) -> None:
+    @server.tool(structured_output=False)
+    def preview_screen(
+        spec: Annotated[
+            ScreenSpec | None, Field(description="The screen. Null: one made before, by 'name'.")
+        ] = None,
+        name: Annotated[
+            str | None, Field(description="A screen made before, to see it again with overrides.")
+        ] = None,
+        overrides: Annotated[
+            dict[str, Override] | None,
+            Field(
+                description=(
+                    "Another moment of the screen, by element id: {'node_fire': {'state': "
+                    "'bought'}, 'mana_bar': {'value': 0.3}}. It changes only this preview."
+                )
+            ),
+        ] = None,
+    ) -> CallToolResult:
+        """See a whole screen of the mod: a skill tree, a bar over the game, a book, a chest.
+
+        First make its pieces (kind='gui') and icons with generate_texture. Then say where each
+        element is; texts use the game's own font. LOOK at the image and at the 'issues', correct
+        and call again. export_texture with the screen's name puts the places in the mod.
+        """
+        with _tool_errors():
+            chosen = spec if spec is not None else name
+            if chosen is None:
+                msg = "preview_screen needs 'spec', or the 'name' of a screen made before"
+                raise ToolError(msg)
+            return _screen_result(service.preview_screen(chosen, overrides))
+
+
 def build_server(
     service: TextureService | None = None, policy: PathPolicy | None = None
 ) -> MCPServer:
@@ -446,10 +518,11 @@ def build_server(
     """
     policy = policy or PathPolicy.from_env(os.environ)
     service = service or TextureService(policy.workdir)
-    server = MCPServer(SERVER_NAME, instructions=INSTRUCTIONS)
+    server = MCPServer(SERVER_NAME, instructions=INSTRUCTIONS + _target_text(service.target))
     _add_image_tools(server, service, policy)
     _add_model_tools(server, service, policy)
     _add_export_tool(server, service, policy)
+    _add_screen_tool(server, service)
 
     @server.tool()
     def get_spec_schema() -> dict[str, Any]:
@@ -525,8 +598,8 @@ def build_server(
             str, Field(description="Part of the name, e.g. 'ore' or 'sword'. Empty: all.")
         ] = "",
         kind: Annotated[
-            Literal["block", "item", "entity"] | None,
-            Field(description="Only blocks, items or entities (mob textures)."),
+            Literal["block", "item", "entity", "particle", "gui"] | None,
+            Field(description="Only one kind; entity: mobs and worn armor; gui: interface."),
         ] = None,
         version: Annotated[
             str | None, Field(description="Minecraft version; null: newest installed release.")
@@ -587,7 +660,9 @@ def main(argv: Sequence[str] | None = None) -> None:
             "texture-gen MCP server (stdio), for Claude Desktop or Claude Code. "
             "Environment: TEXGEN_WORKDIR (output folder, default ~/texture-gen-out) and "
             "TEXGEN_ALLOWED_DIRS (readable folders, separated by ':' or ';' on Windows), "
-            "TEXGEN_MINECRAFT_DIR (the game folder) and TEXGEN_CACHE_DIR (downloaded clients)."
+            "TEXGEN_MINECRAFT_DIR (the game folder), TEXGEN_CACHE_DIR (downloaded clients), "
+            "TEXGEN_MINECRAFT_VERSION (e.g. 1.20.1) and TEXGEN_MOD_LOADER (forge, neoforge or "
+            "fabric): what the user's mods are for."
         ),
     )
     parser.parse_args(argv)

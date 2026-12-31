@@ -192,6 +192,10 @@ def measure(img: RGBAImage, ctx: ValidationContext) -> Metrics:
             values["symmetry"] = symmetry(mask)
             if ctx.reference_mask is not None:
                 values["silhouette_iou"] = silhouette_iou(mask, ctx.reference_mask)
+        case TextureKind.GUI:
+            values["height"], values["width"] = (int(n) for n in img.shape[:2])
+        case TextureKind.PARTICLE:
+            values["coverage"] = float(mask.mean())
         case TextureKind.ENTITY:
             values["coverage"] = float((img[..., 3] > 0).mean())
             values["height"], values["width"] = (int(n) for n in img.shape[:2])

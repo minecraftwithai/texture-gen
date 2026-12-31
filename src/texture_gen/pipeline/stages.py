@@ -28,7 +28,7 @@ from texture_gen.core.compose import (
     vanilla_patterns,
 )
 from texture_gen.core.downscale import get_downscaler
-from texture_gen.core.model import hold_model, resolve_model
+from texture_gen.core.model import FAR, Fitted, hold_model, resolve_model
 from texture_gen.core.patch import apply_patch
 from texture_gen.core.postprocess import (
     OutlineMode,
@@ -62,13 +62,19 @@ from texture_gen.domain.animation import Animation, Frame, Pulse, Strip, frame_c
 from texture_gen.domain.color import Palette
 from texture_gen.domain.compose import ComposeSpec
 from texture_gen.domain.hand import HeldModel
-from texture_gen.domain.model import ModelSpec
+from texture_gen.domain.model import ModelSpec, Vec3
 from texture_gen.domain.report import Issue, Report
+from texture_gen.domain.sketch import Sketch, main_sketch, sketches
 from texture_gen.domain.spec import PostSpec, ReferenceSpec, TextureSpec
 from texture_gen.domain.types import Face, Mode, RGBAImage, Severity, TextureKind
 from texture_gen.domain.vanilla import VanillaSpec
 from texture_gen.errors import GenerationError, SpecError
+from texture_gen.pipeline.armor_view import armor_issues, armor_rows
+from texture_gen.pipeline.block_view import block_issues, block_rows
 from texture_gen.pipeline.context import PipelineContext
+from texture_gen.pipeline.gui_view import gui_issues, gui_rows
+from texture_gen.pipeline.particle_view import particle_issues, particle_rows
+from texture_gen.pipeline.resolve import fitted_model
 from texture_gen.pipeline.stage import Stage
 
 type ImageLoader = Callable[[Path], RGBAImage]
@@ -115,6 +121,30 @@ def painted_model(spec: TextureSpec) -> ModelSpec | None:
     if spec.compose is None or spec.compose.model is None:
         return None
     return resolve_model(spec.compose.model)
+
+
+def shown_model(spec: TextureSpec) -> tuple[ModelSpec | None, tuple[Fitted, ...]]:
+    """The painted model as the game will show it (see :func:`fitted_model`)."""
+    model = painted_model(spec)
+    return (None, ()) if model is None else fitted_model(spec, model)
+
+
+def _angles(turn: Vec3) -> str:
+    return f"[{', '.join(f'{angle:g}' for angle in turn)}]"
+
+
+def angle_issue(changed: Sequence[Fitted]) -> Issue:
+    """Says which parts could not be turned as asked."""
+    listed = ", ".join(f"{one.part} {_angles(one.asked)} -> {_angles(one.got)}" for one in changed)
+    hint = "Use -45, -22.5, 22.5 or 45 around one axis, on top of quarter turns"
+    if any(one.off > FAR for one in changed):
+        hint += "; or make the part of straight boxes, or animate it with GeckoLib (free angles)"
+    return Issue(
+        severity=Severity.WARNING,
+        code="ANGLE_LIMITED",
+        message=f"this Minecraft turns boxes by a few angles only; moved to the nearest: {listed}",
+        hint=hint,
+    )
 
 
 def _compose(ctx: PipelineContext) -> ComposeSpec:
@@ -258,11 +288,12 @@ class LoadVanilla:
     name: str = "load_vanilla"
 
     def __call__(self, ctx: PipelineContext) -> PipelineContext:
-        """Load the texture; its side must equal ``spec.size`` (entities keep any size)."""
+        """Load the texture; its side must equal ``spec.size`` (mobs and screens: any)."""
         vanilla = _vanilla(ctx.spec)
         source = self.load_vanilla(vanilla.texture, vanilla.version)
         side = max(source.shape[:2])
-        if ctx.spec.kind is not TextureKind.ENTITY and side != ctx.spec.size:
+        free = ctx.spec.kind in (TextureKind.ENTITY, TextureKind.GUI)
+        if not free and side != ctx.spec.size:
             msg = (
                 f"vanilla texture {vanilla.texture!r} is {side} px: set size={side} "
                 "(vanilla textures keep their size)"
@@ -331,13 +362,14 @@ class Compose:
             glow = emissive_layer(compose_spec, material, img)
             return replace(ctx, faces={Face.ALL: img}, emissive=glow)
         layers = compose_spec.by_face()
+        height, width = ctx.canvas or (spec.size, spec.size)
         faces = {}
         for face in ordered_faces(layers):
             try:
                 faces[face] = compose(
                     layers[face],
-                    spec.size,
-                    spec.size,
+                    height,
+                    width,
                     seed=spec.seed,
                     vanilla=vanilla,
                     reference=ctx.guide,
@@ -348,6 +380,53 @@ class Compose:
                 msg = f"face '{face}': {exc}"
                 raise SpecError(msg) from exc
         return replace(ctx, faces=faces)
+
+
+@dataclass(frozen=True)
+class DrawSketches:
+    """Make the other drawings of the texture: states, stages, halves (SPEC-037, SPEC-038).
+
+    Pixel edits of the main drawing show in the ones that go over it, where they did not paint.
+    When the spec has no main drawing, one of them takes its place.
+
+    Attributes:
+        make: The stages that draw a texture, the same ones the main drawing uses.
+    """
+
+    make: tuple[Stage, ...]
+    name: str = "draw_sketches"
+
+    def _draw(
+        self, ctx: PipelineContext, compose_spec: ComposeSpec, size: tuple[int, int] | None
+    ) -> Mapping[Face, RGBAImage]:
+        spec = ctx.spec.model_copy(update={"compose": compose_spec})
+        made = replace(ctx, spec=spec, canvas=size, faces={})
+        for stage in self.make:
+            made = stage(made)
+        return made.require_faces()
+
+    def __call__(self, ctx: PipelineContext) -> PipelineContext:
+        """Draw each one.
+
+        Raises:
+            SpecError: A drawing does not fit; the message says which.
+        """
+        spec = ctx.spec
+        plain = self._draw(ctx, _compose(ctx), None) if spec.edits and ctx.faces else {}
+        extras = {}
+        for sketch in sketches(spec):
+            try:
+                faces = dict(self._draw(ctx, sketch.compose, sketch.size))
+            except SpecError as exc:
+                msg = f"{sketch.where}: {exc}"
+                raise SpecError(msg) from exc
+            if sketch.over:
+                for face, before in plain.items():
+                    same = (faces[face] == before).all(axis=-1, keepdims=True)
+                    faces[face] = np.where(same, ctx.faces[face], faces[face])
+            extras[sketch.key] = faces
+        main = main_sketch(spec)
+        return replace(ctx, extras=extras, faces=ctx.faces if main is None else extras[main])
 
 
 def _outline_mode(post: PostSpec) -> OutlineMode:
@@ -428,7 +507,10 @@ class ApplyEdits:
             faces[face] = apply_patch(faces[face], edits)
             if face in frames:
                 frames[face] = tuple(apply_patch(frame, edits) for frame in frames[face])
-        return replace(ctx, faces=faces, frames=frames)
+        main, extras = main_sketch(ctx.spec), ctx.extras
+        if main is not None and main in extras:  # the same drawing, with a file of its own
+            extras = {**extras, main: faces}
+        return replace(ctx, faces=faces, frames=frames, extras=extras)
 
 
 @dataclass(frozen=True)
@@ -566,12 +648,40 @@ class Validate:
         }
         report = merge_reports(reports, ctx.spec)
         extra = animation_issues(ctx.frames) if ctx.frames else []
+        for sketch in sketches(ctx.spec):
+            own = ValidationContext.from_spec(
+                ctx.spec, ctx.palette, None, colors, painted_model(_as_main(ctx.spec, sketch))
+            )
+            for img in ctx.extras.get(sketch.key, {}).values():
+                found = validate(img, own).issues
+                extra += [
+                    issue.model_copy(update={"message": f"{sketch.where}: {issue.message}"})
+                    for issue in found
+                    if issue not in report.issues
+                ]
+        extra += block_issues(ctx) + armor_issues(ctx) + particle_issues(ctx)
+        extra += gui_issues(ctx)
         if ctx.vanilla_frames > 1 and ctx.spec.animation is None:
             extra.append(still_issue(_vanilla(ctx.spec).texture, ctx.vanilla_frames))
+        changed = shown_model(ctx.spec)[1]
+        if changed:
+            extra.append(angle_issue(changed))
+        if ctx.spec.is_plant:
+            report = report.model_copy(update={"issues": _of_plants(report.issues)})
+            extra = list(_of_plants(extra))
         if extra:
             issues = tuple(sorted((*report.issues, *extra), key=_issue_order))
             report = report.model_copy(update={"issues": issues})
         return replace(ctx, report=report)
+
+
+def _of_plants(issues: Sequence[Issue]) -> tuple[Issue, ...]:
+    """Without what is only wrong in an item: leaves are apart and a crop fills its block."""
+    return tuple(i for i in issues if i.code not in ("FRAGMENTED", "TOO_SMALL", "TOO_LARGE"))
+
+
+def _as_main(spec: TextureSpec, sketch: Sketch) -> TextureSpec:
+    return spec.model_copy(update={"compose": sketch.compose})
 
 
 def _distinct(frames: Sequence[RGBAImage]) -> Sequence[RGBAImage]:
@@ -605,7 +715,37 @@ class LoadComparison:
             return ctx
         source = spec.compose or spec.vanilla
         version = source.version if source is not None else None
+        if version is None and spec.target is not None:
+            version = spec.target.version
         return replace(ctx, comparison=self.load(spec.compare_with, version))
+
+
+def _drawing_rows(ctx: PipelineContext, model: ModelSpec | None) -> list[list[Panel]]:
+    """The pixels, enlarged, and where the game shows them flat."""
+    faces = ctx.require_faces()
+    main = faces[_main_face(faces)]
+    if ctx.spec.kind in (TextureKind.ENTITY, TextureKind.GUI) or model is not None:
+        rows = entity_panels(main)
+    elif ctx.spec.kind is TextureKind.BLOCK and not ctx.spec.is_plant:
+        rows = block_panels(faces, ctx.palette)
+    else:
+        rows = item_panels(main, ctx.palette)
+    moving = {face: own for face, own in ctx.frames.items() if not is_still(own)}
+    if moving:
+        rows.append(frames_row(moving[_main_face(moving)]))
+    return rows
+
+
+def _shape_rows(ctx: PipelineContext, model: ModelSpec | None) -> list[list[Panel]]:
+    """The model in 3D, the armor on a player, the block on the ground."""
+    if ctx.spec.armor is not None:
+        return armor_rows(ctx, model)
+    if ctx.spec.kind is TextureKind.PARTICLE:
+        return particle_rows(ctx)
+    if ctx.spec.gui is not None:
+        return gui_rows(ctx)
+    rows = [] if model is None else [model_views(ctx.require_faces()[Face.ALL], model)]
+    return [*rows, *block_rows(ctx, model)] if ctx.spec.kind is TextureKind.BLOCK else rows
 
 
 @dataclass(frozen=True)
@@ -625,18 +765,8 @@ class RenderPreview:
         """Render the sheet with the resolved palette."""
         faces = ctx.require_faces()
         main = faces[_main_face(faces)]
-        model = painted_model(ctx.spec)
-        if ctx.spec.kind is TextureKind.ENTITY or model is not None:
-            rows = entity_panels(main)
-        elif ctx.spec.kind is TextureKind.ITEM:
-            rows = item_panels(main, ctx.palette)
-        else:
-            rows = block_panels(faces, ctx.palette)
-        moving = {face: own for face, own in ctx.frames.items() if not is_still(own)}
-        if moving:
-            rows.append(frames_row(moving[_main_face(moving)]))
-        if model is not None:
-            rows.append(model_views(main, model))
+        model, _ = shown_model(ctx.spec)
+        rows = [*_drawing_rows(ctx, model), *_shape_rows(ctx, model)]
         if ctx.spec.mode is Mode.VANILLA and ctx.source is not None:
             rows.append(comparison_row(ctx.source, main))
         if ctx.guide is not None and ctx.source is not None:
@@ -647,7 +777,7 @@ class RenderPreview:
                 )
             rows.append(reference_row(ctx.source, result))
         if ctx.comparison is not None:
-            tiled = ctx.spec.kind is TextureKind.BLOCK
+            tiled = ctx.spec.kind is TextureKind.BLOCK and not ctx.spec.is_plant
             rows.append(game_row(main, ctx.comparison, tiled=tiled))
         pose = ctx.spec.in_hand
         if model is not None and isinstance(pose, HeldModel):

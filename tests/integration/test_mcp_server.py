@@ -16,6 +16,7 @@ from PIL import Image
 
 from fixtures.images import synthetic_sword
 from helpers.blockbench import box, group, project, write
+from helpers.screen import PIECES, FontLibrary
 from helpers.specs import block_compose
 from texture_gen.adapters.mcp.paths import PathPolicy
 from texture_gen.adapters.mcp.server import build_server
@@ -29,6 +30,7 @@ TOOLS = {
     "generate_texture",
     "convert_image",
     "patch_texture",
+    "preview_screen",
     "validate_texture",
     "list_vanilla_textures",
     "get_vanilla_texture",
@@ -369,7 +371,14 @@ async def test_list_models_tool(server: MCPServer) -> None:
         result = await client.call_tool("list_models", {})
         assert not result.is_error, _text(result)
         models = json.loads(_text(result))
-        assert [m["name"] for m in models] == ["creeper", "iron_golem", "zombie"]
+        assert [m["name"] for m in models] == [
+            "armor_full",
+            "armor_leggings",
+            "armor_outer",
+            "creeper",
+            "iron_golem",
+            "zombie",
+        ]
         assert models[0]["parts"][0]["cubes"][0]["faces"]["front"] == [8, 8, 8, 8]
         made = await client.call_tool("generate_texture", {"spec": frost_creeper()})
         summary = _check_preview(made)
@@ -426,3 +435,31 @@ async def test_from_a_blockbench_model_to_the_mod(
         outside = await client.call_tool("export_texture", {**target, "mod_path": "/etc"})
         assert outside.is_error
         assert "not allowed" in _text(outside)
+
+
+async def test_a_screen_from_its_pieces(dirs: tuple[Path, Path]) -> None:
+    """SPEC-042: the pieces, the screen, another moment of it, and the file in the mod."""
+    work, home = dirs
+    service = TextureService(work, vanilla=FontLibrary(home / "none"))
+    server = build_server(service, PathPolicy(workdir=work, allowed=(work, home)))
+    bar = {"id": "mana_bar", "type": "bar", "piece": "kit/bar", "at": [4, 4]}
+    title = {"id": "title", "type": "text", "text": "ab", "at": [4, 14]}
+    spec = {"name": "hud", "elements": [{"id": "all", "type": "group", "children": [bar, title]}]}
+    (home / "mod").mkdir()
+    async with Client(server) as client:
+        made = await client.call_tool("generate_texture", {"spec": PIECES})
+        assert "gui_path" in made.content[0].text
+        first = await client.call_tool("preview_screen", {"spec": spec})
+        summary = json.loads(first.content[0].text)
+        assert summary["issues"] == []
+        assert Path(summary["screen_path"]).is_file()
+        change = {"name": "hud", "overrides": {"mana_bar": {"value": 0.25}}}
+        other = await client.call_tool("preview_screen", change)
+        assert other.content[1].data != first.content[1].data
+        wrong = await client.call_tool("preview_screen", {})
+        assert wrong.is_error
+        assert "needs 'spec', or the 'name'" in wrong.content[0].text
+        done = await client.call_tool(
+            "export_texture", {"name": "hud", "modid": "magi", "mod_path": str(home / "mod")}
+        )
+        assert json.loads(done.content[0].text)["created"] == ["assets/magi/gui_screens/hud.json"]

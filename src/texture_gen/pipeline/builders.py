@@ -1,8 +1,11 @@
 """Builds the right pipeline for a spec (Builder): one stage list per (mode, kind)."""
 
 from texture_gen.domain.animation import Animation
+from texture_gen.domain.sketch import main_sketch, sketches
 from texture_gen.domain.spec import TextureSpec
 from texture_gen.domain.types import Mode, TextureKind
+from texture_gen.pipeline.gui_view import JoinPieces
+from texture_gen.pipeline.particle_view import PlayMotion
 from texture_gen.pipeline.pipeline import Pipeline
 from texture_gen.pipeline.stage import Stage
 from texture_gen.pipeline.stages import (
@@ -12,6 +15,7 @@ from texture_gen.pipeline.stages import (
     ApplyEdits,
     Compose,
     Downscale,
+    DrawSketches,
     ImageLoader,
     LoadComparison,
     LoadReference,
@@ -29,15 +33,22 @@ from texture_gen.pipeline.stages import (
 
 
 def _review(spec: TextureSpec, load_vanilla: VanillaLoader) -> tuple[Stage, ...]:
-    if spec.compare_with is not None:
-        return Validate(), LoadComparison(load_vanilla), RenderPreview()
-    return Validate(), RenderPreview()
+    play = (PlayMotion(),) if spec.particle is not None else ()
+    compare = (LoadComparison(load_vanilla),) if spec.compare_with is not None else ()
+    return (*play, Validate(), *compare, RenderPreview())
 
 
 def _made(spec: TextureSpec, *stages: Stage) -> tuple[Stage, ...]:
     """The stages that draw, then the saved pixel edits, if any; once per frame if animated."""
     make = (*stages, ApplyEdits()) if spec.edits else stages
-    return (Animate(make),) if isinstance(spec.animation, Animation) else make
+    if isinstance(spec.animation, Animation):
+        make = (Animate(make),)
+    if spec.gui is not None:
+        make = (DrawSketches(stages), JoinPieces())
+        return (*make, ApplyEdits()) if spec.edits else make
+    if main_sketch(spec) is not None:
+        return (DrawSketches(stages), ApplyEdits()) if spec.edits else (DrawSketches(stages),)
+    return (*make, DrawSketches(stages)) if sketches(spec) else make
 
 
 def _palette(spec: TextureSpec, load_image: ImageLoader) -> tuple[Stage, ...]:

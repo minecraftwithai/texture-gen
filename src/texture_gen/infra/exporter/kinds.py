@@ -9,20 +9,19 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-from PIL import Image
-
 from texture_gen.domain.export import MCMETA_SUFFIX
 from texture_gen.domain.hand import HandPose, HeldModel, ItemDisplay
 from texture_gen.domain.report import TextureResult
 from texture_gen.domain.spec import ExportSpec, TextureSpec
-from texture_gen.domain.types import Face, TextureKind
+from texture_gen.domain.target import GameRules
 from texture_gen.errors import ExportError
 from texture_gen.infra.exporter.files import PlannedFile, json_bytes, read_json
 
-FLAT_PLACES = ["gui", "ground", "fixed", "on_shelf"]
+_SHELF = "on_shelf"
+FLAT_PLACES = ["gui", "ground", "fixed", _SHELF]
 """Where the game shows the flat icon of an item that is 3D in the hand, like the spyglass."""
 _EMISSIVE = "_emissive"
+_SEPARATE = "separate_transforms"
 
 
 @dataclass
@@ -55,6 +54,17 @@ class KindExporter(ABC):
     def definitions(self) -> list[PlannedFile]:
         """The item definitions, ``items/<name>.json``."""
         return []
+
+    @property
+    def rules(self) -> GameRules:
+        """How the files are in the Minecraft version of the mod."""
+        return self.spec.rules
+
+    @property
+    def defines_items(self) -> bool:
+        """Whether items need ``items/<name>.json``."""
+        asked = self.export.item_definitions
+        return self.rules.item_definitions if asked is None else asked
 
     @property
     def lang_key(self) -> str | None:
@@ -96,12 +106,14 @@ class KindExporter(ABC):
         return PlannedFile(path, json_bytes(data), replaces=replaces)
 
 
-def _definition(model: str) -> dict[str, Any]:
+def item_definition(model: str) -> dict[str, Any]:
+    """An item that always shows the same model (``items/<name>.json``)."""
     return {"model": {"type": "minecraft:model", "model": model}}
 
 
-def _by_place(flat: str, solid: str) -> dict[str, Any]:
-    case = {"when": FLAT_PLACES, "model": {"type": "minecraft:model", "model": flat}}
+def _by_place(flat: str, solid: str, *, shelf: bool = True) -> dict[str, Any]:
+    places = [place for place in FLAT_PLACES if shelf or place != _SHELF]
+    case = {"when": places, "model": {"type": "minecraft:model", "model": flat}}
     return {
         "model": {
             "type": "minecraft:select",
@@ -147,21 +159,26 @@ class ItemExporter(KindExporter):
         }
         if isinstance(pose, HandPose) and (display := _display(pose)):
             model["display"] = display
-        return [self.file(model, "models", "item", name)]
+        file = self.file(model, "models", "item", name)
+        # The 3D model of the hand was exported first, and this drawing is already in it.
+        if not self.defines_items and _shows_flat(read_json(file.path), model):
+            return []
+        return [file]
 
     def definitions(self) -> list[PlannedFile]:
         """Shows the flat model, or keeps the one that also has a 3D model for the hand."""
         self.notes.append(f"register the item '{self.export.modid}:{self.spec.name}' in the code")
-        if not self.export.item_definitions:
+        if not self.defines_items:
             return []
         name = self.spec.name
-        file = self.file(_definition(self.id(name)), "items", name)
+        file = self.file(item_definition(self.id(name)), "items", name)
         existing = read_json(file.path)
         try:
             solid = existing["model"]["fallback"]["model"]
         except KeyError, TypeError:
             return [file]
-        return [] if existing == _by_place(self.id(name), solid) else [file]
+        both = _by_place(self.id(name), solid, shelf=self.rules.shelf)
+        return [] if existing == both else [file]
 
 
 class HeldItemExporter(KindExporter):
@@ -194,131 +211,49 @@ class HeldItemExporter(KindExporter):
         name, icon = self.spec.name, self.icon
         if icon is None:
             self.notes.append(f"register the item '{self.export.modid}:{name}' in the code")
-            plain = self.file(_definition(self.id(name)), "items", name)
-            return [plain] if self.export.item_definitions else []
+            plain = self.file(item_definition(self.id(name)), "items", name)
+            return [plain] if self.defines_items else []
         if not (self.assets / "models" / "item" / f"{icon}.json").is_file():
             self.notes.append(f"export the flat texture '{icon}' too: the inventory shows it")
-        if not self.export.item_definitions:
-            self.notes.append(
-                "before Minecraft 1.21.4 only code can show one model in the hand and another in "
-                "the inventory"
-            )
-            return []
-        plain_icon = _definition(self.id(icon))
-        both = _by_place(self.id(icon), self.id(name))
+        if not self.defines_items:
+            return self._by_loader(icon)
+        plain_icon = item_definition(self.id(icon))
+        both = _by_place(self.id(icon), self.id(name), shelf=self.rules.shelf)
         return [self.file(both, "items", icon, replaces=plain_icon)]
 
-
-_FACINGS = {"north": 0, "east": 90, "south": 180, "west": 270}
-
-
-class BlockExporter(KindExporter):
-    """A block and its item."""
-
-    folder = "block"
-
-    def models(self) -> list[PlannedFile]:
-        """The block model and the blockstate that chooses and turns it."""
-        name, state = self.spec.name, self._state()
-        model = self._model()
-        files = [self.file(model, "models", "block", name)]
-        if state == "axis":
-            lying = {**model, "parent": "minecraft:block/cube_column_horizontal"}
-            files.append(self.file(lying, "models", "block", f"{name}_horizontal"))
-        files.append(self.file(self._blockstate(state), "blockstates", name))
-        self._explain(state)
-        return files
-
-    def definitions(self) -> list[PlannedFile]:
-        """The block as an item."""
-        name = self.spec.name
-        if self.export.item_definitions:
-            return [self.file(_definition(self.id(name)), "items", name)]
-        return [self.file({"parent": self.id(name)}, "models", "item", name)]
-
-    @property
-    def _faces(self) -> set[Face]:
-        names = {path.stem.removeprefix(self.spec.name) for path in self.texture_files()}
-        return {face for face in Face if (f"_{face}" if face is not Face.ALL else "") in names}
-
-    def _texture(self, *faces: Face) -> str:
-        """The first of the faces that was drawn, or the drawing of all of them."""
-        face = next((face for face in faces if face in self._faces), Face.ALL)
-        return self.id(self.spec.name if face is Face.ALL else f"{self.spec.name}_{face}")
-
-    def _state(self) -> str:
-        turned = bool(self._faces & {Face.FRONT, Face.BACK})
-        column = self._faces == {Face.TOP, Face.SIDE}
-        state = self.export.block_state
-        if state == "auto":
-            return "facing" if turned else "simple"
-        if state == "facing" and not turned:
-            msg = "block_state='facing' needs a block with a 'front' (or 'back') face"
-            raise ExportError(msg)
-        if state == "axis" and not column:
-            msg = "block_state='axis' (a log) needs a block with only 'top' and 'side' faces"
-            raise ExportError(msg)
-        return state
-
-    def _model(self) -> dict[str, Any]:
-        faces = self._faces
-        side = self._texture(Face.SIDE)
-        front = self._texture(Face.FRONT, Face.SIDE)
-        top = self._texture(Face.TOP)
-        bottom = self._texture(Face.BOTTOM, *(() if Face.ALL in faces else (Face.TOP,)))
-        if faces == {Face.ALL}:
-            parent, textures = "cube_all", {"all": top}
-        elif Face.BACK in faces:
-            sides = {"north": front, "south": self._texture(Face.BACK), "east": side, "west": side}
-            parent, textures = "cube", {"particle": side, "up": top, "down": bottom, **sides}
-        elif Face.FRONT in faces:
-            parent, textures = "orientable", {"top": top, "front": front, "side": side}
-            if bottom != top:
-                parent = "orientable_with_bottom"
-                textures["bottom"] = bottom
-        elif bottom == top:
-            parent, textures = "cube_column", {"end": top, "side": side}
-        else:
-            parent, textures = "cube_bottom_top", {"top": top, "bottom": bottom, "side": side}
-        return {"parent": f"minecraft:block/{parent}", "textures": textures}
-
-    def _blockstate(self, state: str) -> dict[str, Any]:
-        model = self.id(self.spec.name)
-        variants: dict[str, Any] = {"": {"model": model}}
-        if state == "facing":
-            variants = {
-                f"facing={side}": {"model": model} | ({"y": turn} if turn else {})
-                for side, turn in sorted(_FACINGS.items())
-            }
-        elif state == "axis":
-            lying = {"model": f"{model}_horizontal", "x": 90}
-            variants = {
-                "axis=x": {**lying, "y": 90},
-                "axis=y": {"model": model},
-                "axis=z": lying,
-            }
-        return {"variants": variants}
-
-    def _explain(self, state: str) -> None:
-        block = f"'{self.export.modid}:{self.spec.name}'"
-        self.notes.append(f"register the block {block} and its item in the code")
-        if state == "facing":
-            self.notes.append("the block turns: its code needs the horizontal 'facing' property")
-        elif state == "axis":
-            self.notes.append("the block lies on its side: its code extends RotatedPillarBlock")
-        elif self._faces == {Face.TOP, Face.SIDE}:
-            self.notes.append("if it is a log or a pillar, export it with block_state='axis'")
-        if any(_is_see_through(path) for path in self.texture_files()):
+    def _by_loader(self, icon: str) -> list[PlannedFile]:
+        """The same before Minecraft 1.21.4, with the model loader of Forge."""
+        if self.spec.loader in (None, "fabric"):
             self.notes.append(
-                "the block has see-through pixels: use noOcclusion() in its code, or the game "
-                "hides what is behind it; older versions also need its render type (cutout, or "
-                "translucent for glass)"
+                "before Minecraft 1.21.4 the game cannot show one model in the hand and another in "
+                "the inventory: code does it, or Forge (set target.loader='forge')"
             )
+            return []
+        path = self.assets / "models" / "item" / f"{icon}.json"
+        drawing = {"parent": "minecraft:item/generated", "textures": {"layer0": self.id(icon)}}
+        found = read_json(path)
+        mine = isinstance(found, dict) and found.get("textures") == drawing["textures"]
+        flat = found if mine else drawing
+        old = self.rules.old_forge or self.spec.loader == "forge"
+        both = _separate(flat, self.id(self.spec.name), "forge" if old else "neoforge")
+        return [self.file(both, "models", "item", icon, replaces=found if mine else None)]
 
 
-def _is_see_through(path: Path) -> bool:
-    with Image.open(path) as img:
-        return bool((np.asarray(img.convert("RGBA"))[..., 3] < 255).any())  # noqa: PLR2004
+def _separate(flat: dict[str, Any], solid: str, space: str) -> dict[str, Any]:
+    """A model that is flat in the inventory, on the ground and in frames, and 3D elsewhere."""
+    return {
+        "loader": f"{space}:{_SEPARATE}",
+        "gui_light": "front",
+        "base": {"parent": solid},
+        "perspectives": {place: flat for place in FLAT_PLACES if place != _SHELF},
+    }
+
+
+def _shows_flat(found: Any, flat: dict[str, Any]) -> bool:
+    """Whether a model file is one of :func:`_separate` with this drawing."""
+    if not isinstance(found, dict) or not str(found.get("loader", "")).endswith(_SEPARATE):
+        return False
+    return bool(found.get("perspectives", {}).get("gui") == flat)
 
 
 class EntityExporter(KindExporter):
@@ -342,15 +277,3 @@ class EntityExporter(KindExporter):
     def texture_files(self) -> list[Path]:
         """With the glowing layer, if any."""
         return list(self.result.texture_paths)
-
-
-def kind_exporter(
-    result: TextureResult, spec: TextureSpec, export: ExportSpec, assets: Path
-) -> KindExporter:
-    """The exporter for what the spec makes."""
-    if spec.kind is TextureKind.BLOCK:
-        return BlockExporter(result, spec, export, assets)
-    if spec.kind is TextureKind.ENTITY:
-        return EntityExporter(result, spec, export, assets)
-    solid = spec.compose is not None and spec.compose.model is not None
-    return (HeldItemExporter if solid else ItemExporter)(result, spec, export, assets)

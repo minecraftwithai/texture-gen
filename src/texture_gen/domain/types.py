@@ -10,11 +10,16 @@ type RGBAImage = NDArray[np.uint8]
 
 
 class TextureKind(StrEnum):
-    """What the texture is for: an inventory item, a block face or an entity (mob) atlas."""
+    """What the texture is for.
+
+    An inventory item, a block, an entity (mob) atlas, a particle or the pieces of a screen.
+    """
 
     ITEM = "item"
     BLOCK = "block"
     ENTITY = "entity"
+    PARTICLE = "particle"
+    GUI = "gui"
 
 
 class Mode(StrEnum):

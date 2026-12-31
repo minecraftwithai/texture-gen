@@ -11,15 +11,14 @@ Units are model pixels (16 per block). Hand points end up in the Blockbench spac
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
-from functools import cache
 
 import numpy as np
 from numpy.typing import NDArray
 
-from texture_gen.core.model import HeldShape, display_matrix, posed, resolve_model
+from texture_gen.core.model import HeldShape, display_matrix, posed
 from texture_gen.core.model.geometry import cube_corners
-from texture_gen.core.model.uv import face_rects
 from texture_gen.core.preview.canvas import check_rgba
+from texture_gen.core.preview.figure import mannequin
 from texture_gen.core.preview.model3d import (
     FACE_LIGHT,
     Points,
@@ -32,7 +31,7 @@ from texture_gen.core.preview.model3d import (
 from texture_gen.core.preview.sheet import Panel
 from texture_gen.core.preview.upscale import zoom_to
 from texture_gen.domain.hand import HandPose, HeldParent, ItemDisplay
-from texture_gen.domain.model import CubeFace, ModelSpec, Vec3
+from texture_gen.domain.model import ModelSpec, Vec3
 from texture_gen.domain.types import RGBAImage
 
 type HeldPose = HeldParent | HandPose
@@ -85,14 +84,6 @@ THIRD_PERSON_VIEWS: tuple[tuple[str, float, float], ...] = (
     ("3RD SIDE", 90.0, 0.0),
     ("3RD FRONT", 35.0, 15.0),
 )
-
-_BODY_COLORS: dict[str, tuple[int, int, int]] = {
-    "head": (205, 176, 148),
-    "body": (112, 128, 146),
-    "right_arm": (190, 160, 132),
-    "right_leg": (78, 84, 104),
-}
-_EYES = (54, 58, 74)
 
 
 def _turn(axis: int, degrees: float) -> Points:
@@ -198,28 +189,6 @@ def _solid(atlas: RGBAImage, model: ModelSpec, shape: HeldShape) -> _Held:
     )
 
 
-@cache
-def _mannequin() -> tuple[ModelSpec, RGBAImage]:
-    """A plain player-sized figure with the right arm in the holding pose, and its atlas."""
-    model = resolve_model("zombie")
-    atlas = np.zeros((*model.atlas, 4), dtype=np.uint8)
-    parts = []
-    for part in model.parts:
-        if part.overlay:
-            continue
-        for u, v, w, h in face_rects(part.cubes[0]).values():
-            if part.name in _BODY_COLORS:
-                atlas[v : v + h, u : u + w] = (*_BODY_COLORS[part.name], 255)
-        # The game's y-down angle changes sign in Blockbench space.
-        holding = part.name == "right_arm"
-        turned = {"rotation": (-_ARM_ANGLE, 0.0, 0.0)} if holding else {}
-        parts.append(part.model_copy(update=turned))
-        if part.name == "head":
-            u, v, _, _ = face_rects(part.cubes[0])[CubeFace.FRONT]
-            atlas[v + 4, [u + 1, u + 2, u + 5, u + 6]] = (*_EYES, 255)
-    return model.model_copy(update={"parts": tuple(parts)}), atlas
-
-
 def third_person(img: RGBAImage, pose: HeldPose, yaw: float, pitch: float) -> RGBAImage:
     """The mannequin holding the item, as another player sees it.
 
@@ -236,7 +205,8 @@ def third_person(img: RGBAImage, pose: HeldPose, yaw: float, pitch: float) -> RG
 
 
 def _third_person(held: _Held, yaw: float, pitch: float) -> RGBAImage:
-    model, atlas = _mannequin()
+    # The game's y-down angle changes sign in Blockbench space.
+    atlas, model = mannequin(arm=-_ARM_ANGLE)
     density = sample_density(THIRD_PERSON_SCALE)
     body, body_colors = model_samples(atlas, model, density)
     item, item_colors = held.samples(math.ceil(density * max(1.0, held.third.scale)))

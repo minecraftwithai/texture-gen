@@ -185,7 +185,8 @@ Tools do servidor:
 | `import_model` | abre um modelo do Blockbench (`.bbmodel`), inteiro ou só uma parte |
 | `patch_texture` | edita pixels de uma textura e refaz o report e a prévia |
 | `validate_texture` | mede um PNG e lista os problemas |
-| `export_texture` | escreve no mod: PNG, animação, modelos, blockstate, `items/` e nome |
+| `preview_screen` | monta uma tela com as peças, ícones e textos, e mostra como fica no jogo |
+| `export_texture` | escreve no mod: PNG, animação, modelos, blockstate, `items/`, nome, partículas e telas |
 | `list_vanilla_textures` | busca texturas do **seu** Minecraft (`block/diamond_ore`, `item/diamond_sword`…) |
 | `get_vanilla_texture` | mostra uma textura vanilla: cores (para recolorir) e prévia |
 | `download_minecraft` | baixa o client oficial da Mojang para um cache local (o Claude pergunta antes) |

@@ -14,6 +14,8 @@ from texture_gen.domain.types import RGBAImage, Severity, TextureKind
 BOTH = frozenset({TextureKind.ITEM, TextureKind.BLOCK})
 """Items and blocks. Not every kind: an entity atlas only gets the rules that name it."""
 ALL_KINDS = frozenset(TextureKind)
+SHADED = BOTH | {TextureKind.ENTITY}
+"""What needs light and shadow: a particle may be one tone."""
 ITEM = frozenset({TextureKind.ITEM})
 ENTITY = frozenset({TextureKind.ENTITY})
 _LISTED_FACES = 8
@@ -66,7 +68,7 @@ def orphans(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> list[Is
     )
 
 
-@register_rule("LOW_CONTRAST", ALL_KINDS)
+@register_rule("LOW_CONTRAST", SHADED)
 def low_contrast(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> list[Issue]:
     """Lightness range too small to read the shading."""
     value = metrics.contrast
@@ -121,7 +123,7 @@ def fragmented(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> list
     )
 
 
-@register_rule("UNUSUAL_SIZE", BOTH)
+@register_rule("UNUSUAL_SIZE", BOTH | {TextureKind.PARTICLE})
 def unusual_size(img: RGBAImage, metrics: Metrics, ctx: ValidationContext) -> list[Issue]:
     """A size the game does not use for this kind: allowed, but worth knowing (SPEC-026)."""
     size = max(img.shape[:2])

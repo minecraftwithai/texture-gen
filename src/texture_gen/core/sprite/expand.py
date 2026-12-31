@@ -9,7 +9,8 @@ from texture_gen.domain.compose import ComposeSpec, Grid, LayerSpec, LegendValue
 from texture_gen.domain.sprite import EMPTY_CELL, Sprite, SpriteShape
 from texture_gen.errors import SpecError
 
-type LoadSprite = Callable[[str], Sprite]
+type LoadSprite = Callable[[SpriteShape], Sprite]
+"""Gives the whole drawing a layer names; its edits, the box too, come after."""
 
 
 def _sprite_colors(sprite: Sprite, shape: SpriteShape) -> dict[str, Color]:
@@ -69,7 +70,7 @@ def expand_sprites(compose: ComposeSpec, canvas: tuple[int, int], load: LoadSpri
     Args:
         compose: The spec as written.
         canvas: Its ``(height, width)``, to center sprites without a position.
-        load: Gives a sprite by name.
+        load: Gives the sprite a layer names.
 
     Returns:
         An equivalent spec without ``sprite`` shapes (the same one if it had none).
@@ -88,7 +89,7 @@ def expand_sprites(compose: ComposeSpec, canvas: tuple[int, int], load: LoadSpri
                 out.append(layer)
                 continue
             try:
-                out.append(_grid_layer(layer, load(layer.shape.name), legend, canvas))
+                out.append(_grid_layer(layer, load(layer.shape), legend, canvas))
             except SpecError as exc:
                 msg = f"{where}[{index}]: {exc}"
                 raise SpecError(msg) from exc

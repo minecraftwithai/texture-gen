@@ -225,6 +225,22 @@ is the tip side and row 0 the back; on `left`, column 0 is the front; on `right`
    [[29, 19], [17, 1]], [[29, 19], [27, 7]]]}}]}}
 ```
 
+### Worn armor: `armor`
+
+What goes around the body is one texture apart from the four icons. `kind: "entity"`, `"model":
+"armor_outer"` (helmet, chestplate, sleeves, boots) or `"armor_leggings"` (belt and legs), and
+`"armor": {"material": "salamander", "layer": "outer"}` (or `"leggings"`), with the same material.
+
+- Parts: `helmet`, `chestplate`, `right_sleeve`, `right_boot`; `belt`, `right_legging`. The left side is
+  the right one mirrored: paint only the right.
+- A `coat` per part, then badges and edges with grids. Empty pixels show the body: cut the face out of
+  the helmet with `"erase": true`, end the sleeve above the elbow with `"area": {"y": [0.5, 1]}`, and the
+  boot below the knee with `{"y": [0, 0.5]}`.
+- Horns, shoulder pads, a crest: `"layer": "full"`, all pieces in one texture, and `compose.model`
+  {"parts": [...]} with only the new parts, whose `parent` is a piece. It becomes a `.bbmodel` for
+  GeckoLib (anima3d); the game's own armor cannot show boxes.
+- Icons and armor share the legend: same metal, same trim.
+
 ### A ready-made 3D model: `import_model`
 
 The user has a `.bbmodel` (theirs, or one you made before)? Open it with `import_model`; never
@@ -254,6 +270,125 @@ always, and an item with `compose.model`: new boxes, or a part taken from a mob 
 `grip` is the point of the model inside the fist and `tip` where the far end points in the model (a
 mob's club usually points `"north"`). Leave `icon` out to show the model in the inventory too. The
 result has `<name>.item.json`, the model for the game; `export_texture` puts it in the mod.
+
+### Blocks with their own shape: `compose.model`
+
+An altar, lantern, bell, nest or open book is boxes, like a mob: `kind: "block"` with `compose.model`.
+The block goes from 0 to 16 on each axis, y 0 is the ground and the front looks to -z. Think of what
+holds what: foot, body, top. Boxes 1 px thinner or wider than their neighbor already give an edge.
+
+- `"block": {"placement": "facing"}` turns it to the player. `states` are other looks, by property:
+  `{"lit=true": {"layers": [...]}}` paints over the main drawing, and a state with its own `model`
+  has other boxes. A cube works too: `{"lit=true": {"faces": {"front": [...]}}}`.
+- Look at ON THE GROUND: beside a whole block, is it the size it should be?
+
+```json
+{"name": "brazier", "kind": "block", "mode": "compose", "compose": {
+ "model": {"parts": [
+  {"name": "foot", "cubes": [{"origin": [4, 0, 4], "size": [8, 2, 8]}]},
+  {"name": "stem", "cubes": [{"origin": [6, 2, 6], "size": [4, 6, 4]}]},
+  {"name": "bowl", "cubes": [{"origin": [2, 8, 2], "size": [12, 5, 12]}]}]},
+ "materials": {"iron": {"color": "#4a4d57", "pattern": "noise"},
+  "coal": {"color": "#2b2523", "pattern": "noise"}, "ember": {"color": "#f08a24", "shades": 3}},
+ "layers": [{"material": "iron"}, {"part": "bowl", "material": "iron", "shading": "bevel"},
+  {"part": "bowl", "face": "top", "material": "coal", "shape": {"type": "rect", "x": 1, "y": 1,
+   "width": 10, "height": 10}}]},
+ "block": {"states": {"lit=true": {"layers": [{"part": "bowl", "face": "top", "material": "ember",
+  "shape": {"type": "ellipse", "cx": 5.5, "cy": 5.5, "rx": 4, "ry": 3.5}}]}}}}
+```
+
+### Plants: `block.shape`
+
+A plant is one drawing with empty pixels around it, shown on blades: `cross` (flower, mushroom,
+sapling), `crop` (a field, four blades), `flat` (on the ground or water), `wall` (ivy).
+
+- It is seen from the side and from far: a clear silhouette first, 3 to 5 tones, holes between the
+  leaves. A full square of green reads as a box.
+- A `cross` stands on its last row: the stem reaches it, 1 to 3 px wide.
+- Two blocks high: `compose.layers` is the lower half and `block.upper` the upper one. The stem leaves
+  row 0 of the lower one and goes on in row 15 of the upper one, in the same columns.
+- It grows: `block.stages`, each with its `layers` (and `upper`); `compose` keeps the legend. Same
+  plant every time, taller and with more color at the end. `ages: [0, 2, 4, 7]` is 4 drawings for 8 ages.
+- `potted: true` adds the one in the flower pot. `icon: "name"` is another texture for the item (seeds).
+
+### Particles: `particle`
+
+Sparks, smoke, dust, magic. `"kind": "particle"`, 8×8 unless you say (16 or 32 for smoke and large
+leaves). You draw the frames and describe the movement; the tool plays it, by day and at night, beside
+a whole block.
+
+```json
+{"name": "spark", "kind": "particle", "mode": "compose",
+ "compose": {"legend": {"w": "#f4fff0", "l": "#a8f59a", "g": "#4fd06a"}},
+ "particle": {"frames": [
+   [{"shape": {"type": "grid", "x": 2, "y": 2, "rows": [".ll.", "lwwl", "lwwl", ".ll."]}}],
+   [{"shape": {"type": "grid", "x": 2, "y": 2, "rows": ["....", ".wl.", ".lg.", "...."]}}]],
+  "motion": {"emitter": {"shape": "ring", "size": [1.5, 0, 1.5], "count": 3, "every": 3},
+   "direction": "up", "speed": [0.04, 0.07], "swirl": 8, "glow": true}}}
+```
+
+- At 8 pixels only a simple shape reads: a dot, a star, a drop, a curl. No outline.
+- A particle that ends loses pixels from frame to frame; only fading looks cheap.
+- Movement starts fast and settles: more `speed` with a lower `drag` (0.85) beats a slow even drift.
+- Distances are blocks, times are ticks (20 = 1 second). `gravity` 1 falls, -0.1 rises like smoke.
+- `scale` 1 has the pixels of a block; most of the game's particles are 0.3 to 0.7.
+- One drawing in several colors: draw it in white and light gray and use `tint`.
+- LOOK at both rows: light colors vanish by day, dark ones at night. `additive` only adds light.
+- The game takes the images and their list. How they move is code: the mod gets your numbers in
+  `particle_motion/<name>.json`. Say so to the user.
+
+### Pieces of a screen: `gui`
+
+Panels, buttons, slots, bars, tree nodes. `"kind": "gui"`: several pieces in one spec, on one sheet, with
+one legend, so that they match. Each has its size, its states and its borders.
+
+```json
+{"name": "stone_gui", "kind": "gui", "mode": "compose",
+ "compose": {"legend": {"k": "#1e1b22", "l": "#8d8796", "m": "#5a5563", "d": "#3a3642", "g": "#e8c25a",
+  "s": "#24212a", "b": "#3f7fe0", "w": "#a8d0ff"}},
+ "gui": {"pieces": [
+  {"name": "button", "size": [8, 8], "stretch": {"type": "nine_slice", "border": 2}, "show_at": [[60, 20]],
+   "layers": [{"shape": {"type": "grid", "rows": [".kkkkkk.", "kllllldk", "klmmmmdk", "klmmmmdk",
+    "klmmmmdk", "klmmmmdk", "kldddddk", ".kkkkkk."]}}],
+   "states": {"hover": [{"shape": {"type": "grid", "rows": [".gggggg.", "g......g", "g......g", "g......g",
+    "g......g", "g......g", "g......g", ".gggggg."]}}]}},
+  {"name": "mana_bar", "size": [12, 5], "fill": "right",
+   "layers": [{"shape": {"type": "grid", "rows": [".kkkkkkkkkk.", "kssssssssssk", "kssssssssssk",
+    "kssssssssssk", ".kkkkkkkkkk."]}}],
+   "states": {"full": [{"shape": {"type": "grid", "x": 1, "y": 1, "rows": ["wwwwwwwwww", "bbbbbbbbbb",
+    "bbbbbbbbbb"]}}]}}]}}
+```
+
+- Light from the top left: light edge on the top and left, dark on the bottom and right, 1 pixel each. A
+  slot is the opposite: it is sunk.
+- Low contrast inside a panel, so that text reads. Decoration goes to the corners: with `nine_slice` they
+  never change, while edges and middle repeat.
+- Usual sizes: slot 18×18, icon 16×16, button 20 tall, bar 5 tall, text 8 tall.
+- `states` go over the normal look; `replace` draws one from nothing. Change shape or light, not only the
+  hue.
+- `show_at` with the real sizes shows how it will look. `fill` makes a bar: normal is empty, `full` is full.
+- New pieces go at the end. `<name>.gui.json` has the place of each one.
+- A piece of the game as the start: `{"type": "sprite", "name": "gui/widgets", "box": [0, 66, 200, 20]}`
+  (1.20.1); from 1.20.2 on each piece is a texture, `gui/sprites/widget/button`.
+
+### Whole screens: `preview_screen`
+
+A skill tree, a bar over the game, a book, a chest. First the pieces (`gui`) and the icons (items), then
+`preview_screen` with the place of each element. It draws with the game's own font.
+
+`{"name": "skill_tree", "elements": [{"id": "panel", "type": "piece", "piece": "stone_gui/button", "size": [200, 140],
+"anchor": "center", "children": [{"id": "title", "type": "text", "text": "Magic", "anchor": "top", "at": [0, 8]}, …]}]}`
+
+- `at` goes from the `anchor` point of the parent to the same point of the element. What belongs together
+  goes in `children`: an icon in its node, a text on its panel.
+- A tree: nodes are pieces with states (locked, open, bought), `line` with `"link": ["root", "fire"]`. Give
+  the path already bought another color, and write its lines last: they cover the others. Leave at least
+  half a node between nodes.
+- Larger than the window: `canvas` and `scroll`; titles and points left are `"fixed": true`.
+- Over the game (mana, powers): `"background": "world"`, anchored to an edge; the hotbar takes 182×22 at the
+  bottom center, hearts and food the 17 pixels above it.
+- See other moments with `name` and `overrides`: an empty bar, a longer text, every node bought.
+- The mod gets the places in `gui_screens/<name>.json`; opening the screen is code. Say so to the user.
 
 ### Things that move: `animation`
 

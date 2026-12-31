@@ -12,7 +12,7 @@ EMPTY_CELL = "."
 """Grid character that paints nothing."""
 LEGEND_KEY_PATTERN = r"^[!-\-/-~]$"
 """One visible ASCII character other than ``.``."""
-SPRITE_NAME_PATTERN = r"^([a-z][a-z0-9_]*|(block|item)/[a-z0-9_]+(/[a-z0-9_]+)*)$"
+SPRITE_NAME_PATTERN = r"^([a-z][a-z0-9_]*|(block|item|particle|gui)/[a-z0-9_]+(/[a-z0-9_]+)*)$"
 """An imported sprite (``club_1``) or a vanilla texture (``item/mace``)."""
 MAX_SPRITE_SIDE = 256
 """Largest side of a drawing read from an image (the game's largest mob texture)."""
@@ -73,7 +73,7 @@ class SpriteShape(DomainModel):
         pattern=SPRITE_NAME_PATTERN,
         description=(
             "The drawing: a name returned by import_pixel_art (e.g. 'club_1') or a texture of "
-            "the game (e.g. 'item/mace'). It brings its own colors."
+            "the game (e.g. 'item/mace', 'gui/widgets' with a 'box'). It brings its own colors."
         ),
     )
     box: Area | None = Field(

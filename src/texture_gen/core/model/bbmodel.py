@@ -8,6 +8,7 @@ the original.
 
 import base64
 import uuid
+from collections.abc import Mapping
 from typing import Any
 
 from texture_gen.core.model.uv import face_uv
@@ -78,13 +79,16 @@ def with_texture(project: dict[str, Any], index: int, png: bytes) -> dict[str, A
     return {**project, "textures": textures}
 
 
-def to_bbmodel(model: ModelSpec, texture_png: bytes, name: str) -> dict[str, Any]:
+def to_bbmodel(
+    model: ModelSpec, texture_png: bytes, name: str, names: Mapping[str, str] | None = None
+) -> dict[str, Any]:
     """The Blockbench project of a placed model painted with ``texture_png``.
 
     Args:
         model: The model, with every ``uv`` and the atlas size set.
         texture_png: The atlas as PNG bytes; it is embedded as a data URL.
         name: Project and texture name.
+        names: Other names for the groups of some parts.
 
     Returns:
         The JSON of the ``.bbmodel`` (dump it with sorted keys for stable bytes); the same
@@ -102,7 +106,7 @@ def to_bbmodel(model: ModelSpec, texture_png: bytes, name: str) -> dict[str, Any
             elements.append(_cube(label, cube, pivot, key))
             children.append(key)
         groups[part.name] = {
-            "name": part.name,
+            "name": (names or {}).get(part.name, part.name),
             "uuid": _uuid(name, part.name),
             "origin": pivot,
             "rotation": list(part.rotation),

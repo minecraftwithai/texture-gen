@@ -649,6 +649,9 @@ class ReferenceGuide(DomainModel):
     )
 
 
+ONE_DRAWING = "set exactly one of 'layers' (one drawing) or 'faces' (a block's faces differ)"
+
+
 class ComposeSpec(DomainModel):
     """A texture made of layers (mode='compose'): the way to create new things.
 
@@ -701,7 +704,9 @@ class ComposeSpec(DomainModel):
             "('iron_golem', 'zombie', 'creeper'; see list_models), or a new one: {'parts': "
             "[{'name': 'body', 'pivot': [0, 12, 0], 'cubes': [{'origin': [-4, 6, -3], "
             "'size': [8, 12, 6]}]}]}, its boxes placed on the atlas automatically. The atlas "
-            "takes the model's size; a '<name>.bbmodel' for Blockbench is written too."
+            "takes the model's size; a '<name>.bbmodel' for Blockbench is written too. Items: the "
+            "model in the hand. Blocks: boxes from [0, 0, 0] to [16, 16, 16], y=0 on the ground, "
+            "the front to -z."
         ),
     )
     version: str | None = Field(
@@ -767,9 +772,8 @@ class ComposeSpec(DomainModel):
 
     @model_validator(mode="after")
     def _layers_xor_faces(self) -> Self:
-        if bool(self.layers) == bool(self.faces):
-            msg = "set exactly one of 'layers' (one drawing) or 'faces' (a block's faces differ)"
-            raise ValueError(msg)
+        if self.layers and self.faces:
+            raise ValueError(ONE_DRAWING)
         missing = _FACE_COVERAGE - self.faces.keys()
         if self.faces and Face.ALL not in self.faces and missing:
             names = ", ".join(sorted(f"'{face}'" for face in missing))
@@ -780,7 +784,8 @@ class ComposeSpec(DomainModel):
     @model_validator(mode="after")
     def _something_to_paint_with(self) -> Self:
         has_sprite = any(isinstance(layer.shape, SpriteShape) for _, layer in self.named_layers())
-        if not self.materials and not self.legend and not has_sprite:
+        painted = bool(self.named_layers())  # else the drawings are elsewhere in the spec
+        if painted and not self.materials and not self.legend and not has_sprite:
             msg = "set 'legend' (the colors of 'grid' layers) or 'materials' (for shapes), or both"
             raise ValueError(msg)
         return self
